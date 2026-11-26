@@ -32,5 +32,6 @@ def upgrade(conn):
 
 
 def downgrade(conn):
+    from backend.migrations.versions._helpers import exec_sql
     for stmt in DOWNGRADE_DDL:
-        conn.execute(stmt)
+        exec_sql(conn, stmt)

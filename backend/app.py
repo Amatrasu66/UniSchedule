@@ -52,7 +52,22 @@ app = Flask(__name__, instance_path=os.path.join(_BACKEND_DIR, "instance"))
 #                       production; if unset, a random one is generated and
 #                       printed to the server log ONCE so you can retrieve it
 # ---------------------------------------------------------------------------
-app.config["SQLALCHEMY_DATABASE_URI"] = os.environ.get("DATABASE_URL", "sqlite:///timetable.db")
+def _normalize_database_url(url: str) -> str:
+    """Use psycopg v3 driver for PostgreSQL URLs (including Supabase Session Pooler)."""
+    if url.startswith("postgres://"):
+        return "postgresql+psycopg://" + url[len("postgres://"):]
+    if url.startswith("postgresql://"):
+        return "postgresql+psycopg://" + url[len("postgresql://"):]
+    return url
+
+
+_db_url = _normalize_database_url(os.environ.get("DATABASE_URL", "sqlite:///timetable.db"))
+app.config["SQLALCHEMY_DATABASE_URI"] = _db_url
+if _db_url.startswith("postgresql"):
+    app.config["SQLALCHEMY_ENGINE_OPTIONS"] = {
+        "pool_pre_ping": True,
+        "pool_recycle": 300,
+    }
 app.config["SECRET_KEY"] = os.environ.get("SECRET_KEY") or secrets.token_hex(32)
 init_db(app)
 

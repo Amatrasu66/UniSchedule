@@ -108,9 +108,9 @@ def _full_dump(con):
 
 
 def _assert_no_data_loss(testcase, before, after):
-    """Every pre-existing column keeps byte-identical rows; only the
-    repaired additive columns may extend the row shape (with defaults)."""
-    testcase.assertEqual(set(before), set(after))
+    """Every pre-existing table and column keeps byte-identical rows; only
+    the repaired additive columns or new tables may extend the schema."""
+    testcase.assertTrue(set(before).issubset(set(after)))
     for table, (old_cols, old_rows) in before.items():
         new_cols, new_rows = after[table]
         testcase.assertEqual(
@@ -176,7 +176,7 @@ class TestHybridMigrationRepair6V(unittest.TestCase):
             self.assertEqual(mpr.cmd_upgrade(con), 0)
             _assert_no_data_loss(self, before, _full_dump(con))
             applied = mpr.applied_revisions(con)
-            self.assertEqual(len(applied), 4)
+            self.assertEqual(len(applied), 5)
         finally:
             con.close()
 

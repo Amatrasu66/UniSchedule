@@ -54,9 +54,9 @@ NEW_TABLES_DDL = {
         start_period INTEGER NOT NULL,
         length INTEGER NOT NULL DEFAULT 1,
         room_id INTEGER REFERENCES room (id),
-        room_locked BOOLEAN NOT NULL DEFAULT 0,
+        room_locked BOOLEAN NOT NULL DEFAULT false,
         department VARCHAR(120),
-        is_external BOOLEAN NOT NULL DEFAULT 1,
+        is_external BOOLEAN NOT NULL DEFAULT true,
         note TEXT
     )""",
     "faculty_preference": """CREATE TABLE IF NOT EXISTS faculty_preference (
@@ -69,8 +69,8 @@ NEW_TABLES_DDL = {
         start_period INTEGER,
         end_period INTEGER,
         weight INTEGER NOT NULL DEFAULT 5,
-        is_hard BOOLEAN NOT NULL DEFAULT 0,
-        enabled BOOLEAN NOT NULL DEFAULT 1,
+        is_hard BOOLEAN NOT NULL DEFAULT false,
+        enabled BOOLEAN NOT NULL DEFAULT true,
         CONSTRAINT ck_faculty_preference_weight CHECK (weight >= 1 AND weight <= 10)
     )""",
 }
@@ -81,7 +81,7 @@ ADD_COLUMNS = [
     ("section", "preferred_theory_room_id",
      "ALTER TABLE section ADD COLUMN preferred_theory_room_id INTEGER REFERENCES room (id)"),
     ("scheduled_class", "is_locked",
-     "ALTER TABLE scheduled_class ADD COLUMN is_locked BOOLEAN NOT NULL DEFAULT 0"),
+     "ALTER TABLE scheduled_class ADD COLUMN is_locked BOOLEAN NOT NULL DEFAULT false"),
     ("scheduled_class", "slot_id",
      "ALTER TABLE scheduled_class ADD COLUMN slot_id INTEGER REFERENCES specialization_slot (id)"),
     ("scheduled_class", "locked_block_id",
@@ -119,15 +119,16 @@ DOWNGRADE_DDL = [
 
 
 def upgrade(conn):
-    from backend.migrations.versions._helpers import ensure_column, ensure_table
+    from backend.migrations.versions._helpers import ensure_column, ensure_table, exec_sql
     for table, create_sql in NEW_TABLES_DDL.items():
         ensure_table(conn, table, create_sql)
     for table, column, add_sql in ADD_COLUMNS:
         ensure_column(conn, table, column, add_sql)
     for stmt in INDEXES_DDL:
-        conn.execute(stmt)
+        exec_sql(conn, stmt)
 
 
 def downgrade(conn):
+    from backend.migrations.versions._helpers import exec_sql
     for stmt in DOWNGRADE_DDL:
-        conn.execute(stmt)
+        exec_sql(conn, stmt)
