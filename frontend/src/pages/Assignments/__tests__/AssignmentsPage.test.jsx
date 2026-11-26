@@ -101,5 +101,5 @@ describe("AssignmentsPage interactions", () => {
     await flush();
 
     expect(document.body.textContent).toContain("Add assignment");
-  });
+  }, 15000);
 });

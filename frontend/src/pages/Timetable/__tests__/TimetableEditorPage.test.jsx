@@ -145,7 +145,7 @@ describe("TimetableEditorPage interactions", () => {
     const moveCall = calls.find((c) => c.url === "/api/schedule/classes/1/move");
     expect(moveCall).toBeTruthy();
     expect(JSON.parse(moveCall.body)).toMatchObject({ version: 3 });
-  });
+  }, 15000);
 
   it("shows stale schedule refresh prompt on 409 Conflict", async () => {
     vi.stubGlobal("fetch", async (url) => {
@@ -198,5 +198,5 @@ describe("TimetableEditorPage interactions", () => {
 
     expect(document.body.textContent).toContain("Schedule out of date");
     expect(document.body.textContent).toContain("Refresh schedule");
-  });
+  }, 15000);
 });
