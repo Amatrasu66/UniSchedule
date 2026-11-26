@@ -60,6 +60,19 @@ function isFormData(body) {
   return typeof FormData !== "undefined" && body instanceof FormData;
 }
 
+/**
+ * @typedef {Object} RequestOptions
+ * @property {string} [method]
+ * @property {unknown} [body]
+ * @property {AbortSignal} [signal]
+ */
+
+/**
+ * Execute an authenticated JSON/FormData request against the Flask API.
+ * @param {string} path
+ * @param {RequestOptions} [options]
+ * @returns {Promise<any>}
+ */
 export async function request(path, { method = "GET", body, signal } = {}) {
   const headers = { Accept: "application/json" };
   const token = await getAccessToken();

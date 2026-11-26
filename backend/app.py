@@ -124,7 +124,7 @@ def require_login():
     """Every backend route requires auth except login, OPTIONS, and static files."""
     if request.method == "OPTIONS":
         return ("", 204)
-    allowed = {"static", "serve_react", "api.api_login"}
+    allowed = {"static", "serve_react", "api.api_login", "auth.api_login"}
     if request.endpoint in allowed:
         return None
     from backend.auth import resolve_authenticated_user

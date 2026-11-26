@@ -13,22 +13,30 @@ import { api } from "./client.js";
  */
 
 /**
- * GET /api/schedule/classes → { classes: [{ id, assignment_id, day,
- *   start_period, length, room_id, room, subject, subject_id, faculty,
- *   faculty_id, session_type, section_id, section, lab_group_id,
- *   lab_group, specialization_id, specialization, run_id, is_locked,
- *   slot_id, locked_block_id }], days[], periods[], break_after,
- *   has_schedule }.
+ * @typedef {Object} ScheduledClass
+ * @property {number} id
+ * @property {number} assignment_id
+ * @property {string} day
+ * @property {number} start_period
+ * @property {number} length
+ * @property {number} room_id
+ * @property {string} room
+ * @property {string} subject
+ * @property {string} faculty
+ * @property {boolean} is_locked
+ * @property {number} [version]
+ * @property {string|null} [updated_by]
  */
+
+/** @returns {Promise<{classes: ScheduledClass[], days: string[], periods: string[], break_after: number|null, has_schedule: boolean}>} */
 export function getScheduledClasses() {
   return api.get("/api/schedule/classes");
 }
 
 /**
- * POST /api/schedule/classes/<id>/validate-move { day, start_period,
- *   room_id } → 200 { ok, noop, message, candidate, current }. Dry-run
- *   only: nothing is mutated. 422 carries structured failures;
- *   404 when the class does not exist.
+ * @param {number} id
+ * @param {{day: string, start_period: number, room_id: number}} payload
+ * @returns {Promise<{ok: boolean, noop: boolean, message: string, candidate: Object, current: Object}>}
  */
 export function validateMove(id, { day, start_period, room_id }) {
   return api.post(`/api/schedule/classes/${id}/validate-move`, {
@@ -39,12 +47,9 @@ export function validateMove(id, { day, start_period, room_id }) {
 }
 
 /**
- * POST /api/schedule/classes/<id>/move { day, start_period, room_id } →
- * 200 { ok, noop, message, scheduled_class }. Atomically relocates one
- * class; only day/start/room may change (assignment, length, run_id,
- * lock, and slot linkage are preserved server-side). Same error
- * envelope as the dry-run. Call only with the exact payload that was
- * validated.
+ * @param {number} id
+ * @param {{day: string, start_period: number, room_id: number, version?: number}} payload
+ * @returns {Promise<{ok: boolean, noop: boolean, message: string, scheduled_class: ScheduledClass}>}
  */
 export function moveScheduledClass(id, { day, start_period, room_id, version }) {
   const body = {

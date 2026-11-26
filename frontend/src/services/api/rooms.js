@@ -1,22 +1,31 @@
 import { api } from "./client.js";
 
 /**
- * GET /api/rooms → { rooms: [{ id, name, room_type, capacity,
- * equipment_count|null }] } (live shape).
+ * @typedef {Object} Room
+ * @property {number} id
+ * @property {string} name
+ * @property {"theory"|"lab"} room_type
+ * @property {number} capacity
+ * @property {number|null} equipment_count
  */
+
+/** @returns {Promise<Room[]>} */
 export function getRooms() {
   return api.get("/api/rooms").then((payload) => payload.rooms ?? []);
 }
 
 /**
- * POST /api/rooms → 201 { ok, message, room }.
- * 422 { error, field_errors } on duplicate/invalid name or bad input.
+ * @param {{name: string, room_type: "theory"|"lab", capacity: number, equipment_count?: number|null}} payload
+ * @returns {Promise<{ok: boolean, message: string, room: Room}>}
  */
 export function createRoom(payload) {
   return api.post("/api/rooms", payload);
 }
 
-/** POST /api/rooms/<id>/delete → 200 { ok, message }. 404 when missing. */
+/**
+ * @param {number} id
+ * @returns {Promise<{ok: boolean, message: string}>}
+ */
 export function deleteRoom(id) {
   return api.post(`/api/rooms/${id}/delete`);
 }

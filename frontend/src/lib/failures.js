@@ -7,7 +7,30 @@
  * explanations the backend did not provide.
  */
 
-/** Structured backend failures if present, otherwise an empty list. */
+/**
+ * @typedef {Object} BackendFailure
+ * @property {string} [code]
+ * @property {string} [message]
+ * @property {Record<string, unknown>} [details]
+ */
+
+/**
+ * @typedef {Object} NormalizedFailure
+ * @property {string|null} code
+ * @property {string} message
+ * @property {Record<string, unknown>|null} details
+ * @property {Record<string, string>} fieldErrors
+ * @property {BackendFailure[]} failures
+ * @property {Array<Record<string, unknown>>} importErrors
+ * @property {number|null} status
+ * @property {"auth"|"forbidden"|"not_found"|"conflict"|"scheduler"|"validation"|"internal"|"error"} category
+ */
+
+/**
+ * Structured backend failures if present, otherwise an empty list.
+ * @param {unknown} error
+ * @returns {BackendFailure[]}
+ */
 export function getFailures(error) {
   const failures = error?.payload?.failures;
   return Array.isArray(failures) ? failures : [];
@@ -194,9 +217,8 @@ function readEnvelope(payload) {
 /**
  * Normalize any failure into one representation:
  * { code, message, details, fieldErrors, failures, status, category }.
- * Handles structured API errors, field errors, scheduler/infeasibility
- * errors, import row errors, non-JSON HTTP errors, malformed JSON,
- * network failures, and unknown JS exceptions.
+ * @param {unknown} input
+ * @returns {NormalizedFailure}
  */
 export function normalizeFailure(input) {
   if (input != null && typeof input === "object" && "code" in input && "message" in input

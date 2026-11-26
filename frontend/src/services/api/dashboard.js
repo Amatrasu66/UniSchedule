@@ -1,6 +1,8 @@
 import { api } from "./client.js";
 
-/** GET /api/dashboard → { session_name, counts: {...} } (live shape). */
+/**
+ * @returns {Promise<{session_name: string, counts: Record<string, number>}>}
+ */
 export function getDashboard() {
   return api.get("/api/dashboard");
 }
