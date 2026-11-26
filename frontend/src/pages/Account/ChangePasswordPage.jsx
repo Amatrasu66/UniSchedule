@@ -9,6 +9,7 @@ import { FieldError, MutationFailure } from "@/components/feedback/mutation.jsx"
 import { useAuth } from "@/hooks/use-auth.js";
 import { useMutation } from "@/hooks/use-mutation.js";
 import { useToast } from "@/hooks/use-toast.js";
+import { isSupabaseConfigured, supabase } from "@/lib/supabase.js";
 import { changePassword } from "@/services/api/auth.js";
 
 function PasswordField({ id, label, help, value, onChange, fieldError, disabled, show, onToggleShow }) {
@@ -50,7 +51,30 @@ function PasswordField({ id, label, help, value, onChange, fieldError, disabled,
 export function ChangePasswordPage() {
   const toast = useToast();
   const { user } = useAuth();
-  const { execute, isSubmitting, error, fieldErrors } = useMutation(changePassword);
+  const { execute, isSubmitting, error, fieldErrors } = useMutation(async ({
+    currentPassword: cur,
+    newPassword: nextPwd,
+    confirmPassword: confirmPwd,
+  }) => {
+    if (isSupabaseConfigured()) {
+      if (nextPwd.length < 8) {
+        throw new Error("New password must be at least 8 characters.");
+      }
+      if (nextPwd !== confirmPwd) {
+        throw new Error("New password and confirmation don't match.");
+      }
+      const { error: sbErr } = await supabase.auth.updateUser({ password: nextPwd });
+      if (sbErr) {
+        throw new Error(sbErr.message || "Could not update password.");
+      }
+      return { ok: true, message: "Password updated." };
+    }
+    return changePassword({
+      currentPassword: cur,
+      newPassword: nextPwd,
+      confirmPassword: confirmPwd,
+    });
+  });
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");

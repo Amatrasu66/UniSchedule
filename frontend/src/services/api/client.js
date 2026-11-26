@@ -8,6 +8,15 @@
  *   { "error": str, "field_errors"?: { field: str } }.
  */
 
+import { getAccessToken } from "@/lib/supabase.js";
+
+const API_BASE = (import.meta.env?.VITE_API_URL || "").replace(/\/+$/, "");
+
+function resolveApiUrl(path) {
+  if (!API_BASE || /^https?:\/\//i.test(path)) return path;
+  return `${API_BASE}${path.startsWith("/") ? path : `/${path}`}`;
+}
+
 export class ApiError extends Error {
   constructor(message, { status = 0, fieldErrors = null, payload = null } = {}) {
     super(typeof message === "string" && message ? message : "Request failed.");
@@ -19,6 +28,14 @@ export class ApiError extends Error {
 
   get isAuth() {
     return this.status === 401;
+  }
+
+  get isForbidden() {
+    return this.status === 403;
+  }
+
+  get isConflict() {
+    return this.status === 409;
   }
 
   get isValidation() {
@@ -45,6 +62,10 @@ function isFormData(body) {
 
 export async function request(path, { method = "GET", body, signal } = {}) {
   const headers = { Accept: "application/json" };
+  const token = await getAccessToken();
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
   let payload;
   if (body !== undefined) {
     if (isFormData(body)) {
@@ -57,7 +78,7 @@ export async function request(path, { method = "GET", body, signal } = {}) {
 
   let response;
   try {
-    response = await fetch(path, {
+    response = await fetch(resolveApiUrl(path), {
       method,
       headers,
       credentials: "same-origin",

@@ -121,15 +121,36 @@ init_admin_from_env()
 # --------------------------------------------------------------------- auth
 @app.before_request
 def require_login():
-    """Every backend route requires login except the API login and static files."""
-    # "api.api_login" is the JSON login endpoint (see api_routes.py): it must
-    # stay reachable without a session, otherwise React could never sign in.
-    # "serve_react" is the React SPA shell (see below): it must stay public
-    # so logged-out users can load the sign-in page; React guards its own
-    # routes client-side via RequireAuth.
+    """Every backend route requires auth except login, OPTIONS, and static files."""
+    if request.method == "OPTIONS":
+        return ("", 204)
     allowed = {"static", "serve_react", "api.api_login"}
-    if request.endpoint not in allowed and not current_user.is_authenticated:
+    if request.endpoint in allowed:
+        return None
+    from backend.auth import resolve_authenticated_user
+    err = resolve_authenticated_user()
+    if err is not None:
+        if request.path.startswith("/api/") or request.headers.get("Authorization"):
+            return err
         return login_manager.unauthorized()
+    return None
+
+
+@app.after_request
+def apply_cors_headers(response):
+    """Allow configured frontend origins in split-origin deployments."""
+    raw = os.environ.get("CORS_ORIGINS", "").strip()
+    if not raw:
+        return response
+    origin = request.headers.get("Origin")
+    allowed = {o.strip().rstrip("/") for o in raw.split(",") if o.strip()}
+    if origin and (origin.rstrip("/") in allowed or "*" in allowed):
+        response.headers["Access-Control-Allow-Origin"] = origin
+        response.headers["Vary"] = "Origin"
+        response.headers["Access-Control-Allow-Headers"] = "Authorization, Content-Type"
+        response.headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+        response.headers["Access-Control-Allow-Credentials"] = "true"
+    return response
 
 
 # ------------------------------------------------------------------ import

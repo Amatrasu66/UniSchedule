@@ -9,7 +9,7 @@ function safeNextPath(raw) {
 }
 
 export function LoginPage() {
-  const { status, login } = useAuth();
+  const { status, login, authError } = useAuth();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const next = safeNextPath(searchParams.get("next") || "/");
@@ -23,13 +23,15 @@ export function LoginPage() {
     return <Navigate to={next} replace />;
   }
 
+  const displayError = error || authError;
+
   const handleSignIn = async (e) => {
     if (e) e.preventDefault();
     if (isSubmitting) return;
 
     const trimmed = username.trim();
     if (!trimmed || !password) {
-      setError("Please enter both email/username and password.");
+      setError("Please enter both email and password.");
       return;
     }
 
@@ -73,9 +75,9 @@ export function LoginPage() {
           <div className="w-full flex flex-col gap-3">
             <input
               id="auth-username"
-              placeholder="Email or username"
-              type="text"
-              autoComplete="username"
+              placeholder="Email address"
+              type="email"
+              autoComplete="email"
               autoFocus
               value={username}
               disabled={isSubmitting || loadingAuth}
@@ -98,9 +100,9 @@ export function LoginPage() {
                 if (error) setError("");
               }}
             />
-            {error && (
+            {displayError && (
               <div className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-xl px-4 py-2.5 text-left">
-                {error}
+                {displayError}
               </div>
             )}
           </div>

@@ -111,6 +111,9 @@ export function AppSidebar({ onOpenSearch }) {
       {/* Main Nav Content grouped by section */}
       <SidebarContent className="px-2 pt-1 pb-2 group-data-[collapsible=icon]:px-0 group-data-[collapsible=icon]:py-2">
         {NAV_GROUPS.map((group) => {
+          const isAdmin = (user?.role || "admin") === "admin";
+          const visibleItems = group.items.filter((item) => !item.adminOnly || isAdmin);
+          if (visibleItems.length === 0) return null;
           // If this group is Account, we will render it with special account controls or in the menu
           return (
             <SidebarGroup key={group.label} className="py-1 group-data-[collapsible=icon]:px-0 group-data-[collapsible=icon]:py-1">
@@ -119,7 +122,7 @@ export function AppSidebar({ onOpenSearch }) {
               </SidebarGroupLabel>
               <SidebarGroupContent className="group-data-[collapsible=icon]:w-full">
                 <SidebarMenu className="group-data-[collapsible=icon]:items-center group-data-[collapsible=icon]:justify-center">
-                  {group.items.map((item) => {
+                  {visibleItems.map((item) => {
                     const Icon = item.icon;
 
                     if (item.action === "logout") {

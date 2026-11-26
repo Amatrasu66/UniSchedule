@@ -12,13 +12,18 @@ session cookie — no new auth system, no tokens, no CORS.
 """
 import uuid
 
-from flask import Blueprint, jsonify, request
-from flask_login import login_user, logout_user, login_required, current_user
+from flask import Blueprint, g, jsonify, request
+from flask_login import login_user, logout_user, current_user
 from sqlalchemy import func
 
+from backend.auth import (
+    VALID_ROLES,
+    invite_supabase_user,
+    require_role,
+)
 from backend.models import (db, Config, Room, Faculty, Program, Enrollment,
                             Section, LabGroup, Subject, TeachingAssignment,
-                            ScheduledClass, AdminUser)
+                            ScheduledClass, AdminUser, UserProfile)
 from backend.scheduler import run_scheduler
 from backend import export as exp
 from backend import csv_import
@@ -295,20 +300,29 @@ def api_login():
 
 
 @api_bp.route("/logout", methods=["POST"])
-@login_required
+@require_role("admin", "coordinator", "viewer")
 def api_logout():
-    logout_user()
+    if getattr(current_user, "is_authenticated", False):
+        logout_user()
     return jsonify({"ok": True, "message": "Logged out."})
 
 
 @api_bp.route("/me", methods=["GET"])
-@login_required
+@require_role("admin", "coordinator", "viewer")
 def api_me():
-    return jsonify({"username": current_user.username})
+    user = g.current_user
+    return jsonify({
+        "id": user.id,
+        "email": user.email,
+        "full_name": user.full_name,
+        "role": user.role,
+        "is_active": user.is_active,
+        "username": user.email,
+    })
 
 
 @api_bp.route("/change-password", methods=["POST"])
-@login_required
+@require_role("admin", "coordinator")
 def api_change_password():
     # Same three checks and messages as the Jinja change-password form.
     data = _data()
@@ -329,9 +343,99 @@ def api_change_password():
     return jsonify({"ok": True, "message": "Password changed."})
 
 
+# ------------------------------------------------------------ staff (admin)
+def _staff_json(profile: UserProfile):
+    return {
+        "id": str(profile.id),
+        "email": profile.email,
+        "full_name": profile.full_name,
+        "role": profile.role,
+        "is_active": bool(profile.is_active),
+        "created_at": profile.created_at.isoformat() if profile.created_at else None,
+        "updated_at": profile.updated_at.isoformat() if profile.updated_at else None,
+    }
+
+
+@api_bp.route("/staff", methods=["GET"])
+@require_role("admin")
+def api_staff_list():
+    profiles = UserProfile.query.order_by(UserProfile.email).all()
+    return jsonify({"staff": [_staff_json(p) for p in profiles]})
+
+
+@api_bp.route("/staff/invite", methods=["POST"])
+@require_role("admin")
+def api_staff_invite():
+    data = _data()
+    email = (data.get("email") or "").strip().lower()
+    full_name = (data.get("full_name") or "").strip()
+    role = (data.get("role") or "viewer").strip().lower()
+    if not email or "@" not in email:
+        raise ApiError("Valid email is required.", 422, {"email": "Enter a valid email address."})
+    if role not in VALID_ROLES:
+        raise ApiError(f"Role must be one of: {', '.join(VALID_ROLES)}.", 422,
+                       {"role": "Invalid role."})
+    existing = UserProfile.query.filter_by(email=email).first()
+    if existing is not None:
+        raise ApiError("A staff member with this email already exists.", 422,
+                       {"email": "Email already provisioned."})
+    try:
+        invited = invite_supabase_user(email=email, full_name=full_name)
+    except RuntimeError as exc:
+        raise ApiError(str(exc), 502, code=error_contract.INTERNAL_ERROR)
+    invited_id = (invited.get("id") or (invited.get("user") or {}).get("id"))
+    if not invited_id:
+        raise ApiError("Supabase invite did not return a user ID.", 502,
+                       code=error_contract.INTERNAL_ERROR)
+    profile = UserProfile(
+        id=str(invited_id),
+        email=email,
+        full_name=full_name or email,
+        role=role,
+        is_active=True,
+    )
+    db.session.add(profile)
+    db.session.commit()
+    return jsonify({"ok": True, "user": _staff_json(profile)}), 201
+
+
+@api_bp.route("/staff/<user_id>/role", methods=["POST"])
+@require_role("admin")
+def api_staff_update_role(user_id):
+    profile = db.session.get(UserProfile, str(user_id))
+    if profile is None:
+        raise ApiError("Staff user not found.", 404, code=error_contract.NOT_FOUND)
+    data = _data()
+    role = (data.get("role") or "").strip().lower()
+    if role not in VALID_ROLES:
+        raise ApiError(f"Role must be one of: {', '.join(VALID_ROLES)}.", 422,
+                       {"role": "Invalid role."})
+    profile.role = role
+    db.session.commit()
+    return jsonify({"ok": True, "user": _staff_json(profile)})
+
+
+@api_bp.route("/staff/<user_id>/status", methods=["POST"])
+@require_role("admin")
+def api_staff_update_status(user_id):
+    profile = db.session.get(UserProfile, str(user_id))
+    if profile is None:
+        raise ApiError("Staff user not found.", 404, code=error_contract.NOT_FOUND)
+    data = _data()
+    if "is_active" not in data or not isinstance(data.get("is_active"), bool):
+        raise ApiError("is_active boolean is required.", 422,
+                       {"is_active": "Must be true or false."})
+    if not data["is_active"] and str(profile.id) == str(g.current_user.id):
+        raise ApiError("You cannot deactivate your own account.", 422,
+                       {"is_active": "Cannot deactivate self."})
+    profile.is_active = data["is_active"]
+    db.session.commit()
+    return jsonify({"ok": True, "user": _staff_json(profile)})
+
+
 # ------------------------------------------------------------------- reads
 @api_bp.route("/dashboard", methods=["GET"])
-@login_required
+@require_role("admin", "coordinator", "viewer")
 def api_dashboard():
     cfg = _get_config()
     return jsonify({
@@ -350,20 +454,20 @@ def api_dashboard():
 
 
 @api_bp.route("/config", methods=["GET"])
-@login_required
+@require_role("admin", "coordinator", "viewer")
 def api_config():
     return jsonify(_config_json(_get_config()))
 
 
 @api_bp.route("/rooms", methods=["GET"])
-@login_required
+@require_role("admin", "coordinator", "viewer")
 def api_rooms():
     rooms = Room.query.order_by(Room.room_type, Room.name).all()
     return jsonify({"rooms": [_room_json(r) for r in rooms]})
 
 
 @api_bp.route("/faculty", methods=["GET"])
-@login_required
+@require_role("admin", "coordinator", "viewer")
 def api_faculty():
     faculty = Faculty.query.order_by(Faculty.name).all()
     loads = _faculty_load_map()
@@ -371,7 +475,7 @@ def api_faculty():
 
 
 @api_bp.route("/faculty/<int:fid>/availability", methods=["GET"])
-@login_required
+@require_role("admin", "coordinator", "viewer")
 def api_faculty_availability(fid):
     f = Faculty.query.get(fid)
     if not f:
@@ -383,7 +487,7 @@ def api_faculty_availability(fid):
 
 
 @api_bp.route("/programs", methods=["GET"])
-@login_required
+@require_role("admin", "coordinator", "viewer")
 def api_programs():
     programs = Program.query.order_by(Program.name).all()
     return jsonify({"programs": [{"id": p.id, "name": p.name,
@@ -391,7 +495,7 @@ def api_programs():
 
 
 @api_bp.route("/enrollments", methods=["GET"])
-@login_required
+@require_role("admin", "coordinator", "viewer")
 def api_enrollments():
     enrollments = Enrollment.query.all()
     programs = Program.query.order_by(Program.name).all()
@@ -405,7 +509,7 @@ def api_enrollments():
 
 
 @api_bp.route("/enrollments/<int:eid>/sections", methods=["GET"])
-@login_required
+@require_role("admin", "coordinator", "viewer")
 def api_sections(eid):
     e = Enrollment.query.get(eid)
     if not e:
@@ -420,7 +524,7 @@ def api_sections(eid):
 
 
 @api_bp.route("/sections/<int:sid>/preferred-room", methods=["POST"])
-@login_required
+@require_role("admin", "coordinator")
 def api_section_preferred_room(sid):
     """SET/CLEAR a section's preferred theory room (soft preference only).
 
@@ -492,7 +596,7 @@ def api_section_preferred_room(sid):
 
 
 @api_bp.route("/subjects", methods=["GET"])
-@login_required
+@require_role("admin", "coordinator", "viewer")
 def api_subjects():
     subjects = Subject.query.all()
     enrollments = Enrollment.query.all()
@@ -513,7 +617,7 @@ def api_subjects():
 
 
 @api_bp.route("/assignments", methods=["GET"])
-@login_required
+@require_role("admin", "coordinator", "viewer")
 def api_assignments():
     assignments = TeachingAssignment.query.all()
     faculty = Faculty.query.order_by(Faculty.name).all()
@@ -555,7 +659,7 @@ def api_assignments():
 
 
 @api_bp.route("/overview", methods=["GET"])
-@login_required
+@require_role("admin", "coordinator", "viewer")
 def api_overview():
     enrollments = Enrollment.query.all()
     faculty = Faculty.query.order_by(Faculty.name).all()
@@ -588,7 +692,7 @@ def api_overview():
 
 
 @api_bp.route("/timetable", methods=["GET"])
-@login_required
+@require_role("admin", "coordinator", "viewer")
 def api_timetable_home():
     return jsonify({
         "sections": [{"id": s.id, "name": s.name} for s in Section.query.all()],
@@ -600,7 +704,7 @@ def api_timetable_home():
 
 
 @api_bp.route("/timetable/<view>/<int:obj_id>", methods=["GET"])
-@login_required
+@require_role("admin", "coordinator", "viewer")
 def api_timetable_view(view, obj_id):
     # Reuse the shared timetable query helper so filtering semantics are identical.
     from backend.helpers import get_view_classes
@@ -622,7 +726,7 @@ def api_timetable_view(view, obj_id):
 
 
 @api_bp.route("/timetable/free", methods=["GET"])
-@login_required
+@require_role("admin", "coordinator", "viewer")
 def api_free_faculty():
     cfg = _get_config()
     days, periods = cfg.day_list(), cfg.period_list()
@@ -653,7 +757,7 @@ def api_free_faculty():
 
 # ------------------------------------------------------------------ writes
 @api_bp.route("/config", methods=["POST"])
-@login_required
+@require_role("admin")
 def api_config_save():
     # Same fields and blank-break-means-0 rule as the Jinja config form.
     data = _data()
@@ -671,7 +775,7 @@ def api_config_save():
 
 
 @api_bp.route("/rooms", methods=["POST"])
-@login_required
+@require_role("admin", "coordinator")
 def api_room_create():
     # Same normalization + duplicate rule/messages as the Jinja rooms form.
     data = _data()
@@ -692,7 +796,7 @@ def api_room_create():
 
 
 @api_bp.route("/rooms/<int:room_id>/delete", methods=["POST"])
-@login_required
+@require_role("admin", "coordinator")
 def api_room_delete(room_id):
     r = Room.query.get(room_id)
     if not r:
@@ -703,7 +807,7 @@ def api_room_delete(room_id):
 
 
 @api_bp.route("/faculty", methods=["POST"])
-@login_required
+@require_role("admin", "coordinator")
 def api_faculty_create():
     data = _data()
     f = Faculty(name=_require_str(data, "name"),
@@ -717,7 +821,7 @@ def api_faculty_create():
 
 
 @api_bp.route("/faculty/<int:fid>/delete", methods=["POST"])
-@login_required
+@require_role("admin", "coordinator")
 def api_faculty_delete(fid):
     f = Faculty.query.get(fid)
     if not f:
@@ -728,7 +832,7 @@ def api_faculty_delete(fid):
 
 
 @api_bp.route("/faculty/<int:fid>/availability", methods=["POST"])
-@login_required
+@require_role("admin", "coordinator")
 def api_faculty_availability_save(fid):
     f = Faculty.query.get(fid)
     if not f:
@@ -773,7 +877,7 @@ def _preference_api_error(exc):
 
 
 @api_bp.route("/faculty/<int:fid>/preferences", methods=["GET"])
-@login_required
+@require_role("admin", "coordinator", "viewer")
 def api_faculty_preferences_list(fid):
     """READ: one faculty's soft scheduling preferences plus config context.
 
@@ -802,7 +906,7 @@ def api_faculty_preferences_list(fid):
 
 
 @api_bp.route("/faculty/<int:fid>/preferences", methods=["POST"])
-@login_required
+@require_role("admin", "coordinator")
 def api_faculty_preference_create(fid):
     """CREATE: {kind, days?, start_period?, end_period?, weight?,
     enabled?}.
@@ -826,7 +930,7 @@ def api_faculty_preference_create(fid):
 
 
 @api_bp.route("/faculty/preferences/<int:pid>", methods=["POST"])
-@login_required
+@require_role("admin", "coordinator")
 def api_faculty_preference_update(pid):
     """UPDATE: partial fields merged over the stored row, re-validated.
 
@@ -848,7 +952,7 @@ def api_faculty_preference_update(pid):
 
 
 @api_bp.route("/faculty/preferences/<int:pid>/delete", methods=["POST"])
-@login_required
+@require_role("admin", "coordinator")
 def api_faculty_preference_delete(pid):
     """DELETE: remove one preference row. Never touches the timetable."""
     from backend import faculty_preferences as fp_svc
@@ -863,7 +967,7 @@ def api_faculty_preference_delete(pid):
 
 
 @api_bp.route("/programs", methods=["POST"])
-@login_required
+@require_role("admin", "coordinator")
 def api_program_create():
     data = _data()
     p = Program(name=_require_str(data, "name"),
@@ -876,7 +980,7 @@ def api_program_create():
 
 
 @api_bp.route("/programs/<int:pid>/delete", methods=["POST"])
-@login_required
+@require_role("admin", "coordinator")
 def api_program_delete(pid):
     p = Program.query.get(pid)
     if not p:
@@ -887,7 +991,7 @@ def api_program_delete(pid):
 
 
 @api_bp.route("/enrollments", methods=["POST"])
-@login_required
+@require_role("admin", "coordinator")
 def api_enrollment_create():
     # Same auto-generation as the Jinja enrollments form (sections split
     # evenly, letters A.., lab groups per section). Reuses helpers.split_evenly.
@@ -940,7 +1044,7 @@ def api_enrollment_create():
 
 
 @api_bp.route("/enrollments/<int:eid>/delete", methods=["POST"])
-@login_required
+@require_role("admin", "coordinator")
 def api_enrollment_delete(eid):
     e = Enrollment.query.get(eid)
     if not e:
@@ -952,7 +1056,7 @@ def api_enrollment_delete(eid):
 
 
 @api_bp.route("/subjects", methods=["POST"])
-@login_required
+@require_role("admin", "coordinator")
 def api_subject_create():
     # Same blank-means-None numeric handling as the Jinja subjects form.
     data = _data()
@@ -975,7 +1079,7 @@ def api_subject_create():
 
 
 @api_bp.route("/subjects/<int:sid>/delete", methods=["POST"])
-@login_required
+@require_role("admin", "coordinator")
 def api_subject_delete(sid):
     s = Subject.query.get(sid)
     if not s:
@@ -986,7 +1090,7 @@ def api_subject_delete(sid):
 
 
 @api_bp.route("/assignments", methods=["POST"])
-@login_required
+@require_role("admin", "coordinator")
 def api_assignment_create():
     # Same block-length rule, load accounting, and messages as the Jinja form.
     # Phase 6F: when specialization_id is provided, the assignment teaches
@@ -1088,7 +1192,7 @@ def api_assignment_create():
 
 
 @api_bp.route("/assignments/<int:aid>/delete", methods=["POST"])
-@login_required
+@require_role("admin", "coordinator")
 def api_assignment_delete(aid):
     a = TeachingAssignment.query.get(aid)
     if not a:
@@ -1161,7 +1265,7 @@ def _swap_failures_api_error(failures):
 
 
 @api_bp.route("/assignments/<int:aid>/validate-reassign", methods=["POST"])
-@login_required
+@require_role("admin", "coordinator")
 def api_validate_reassign(aid):
     """DRY-RUN: check whether a faculty reassignment would be valid.
 
@@ -1195,7 +1299,7 @@ def api_validate_reassign(aid):
 
 
 @api_bp.route("/assignments/<int:aid>/reassign", methods=["POST"])
-@login_required
+@require_role("admin", "coordinator")
 def api_reassign_assignment(aid):
     """REASSIGN: atomically change one assignment's faculty (no schedule
     regeneration; placements preserved). On failure nothing is modified.
@@ -1227,7 +1331,7 @@ def api_reassign_assignment(aid):
 
 
 @api_bp.route("/assignments/validate-swap", methods=["POST"])
-@login_required
+@require_role("admin", "coordinator")
 def api_validate_swap():
     """DRY-RUN: check whether a faculty swap would be valid (no mutation).
 
@@ -1268,7 +1372,7 @@ def api_validate_swap():
 
 
 @api_bp.route("/assignments/swap", methods=["POST"])
-@login_required
+@require_role("admin", "coordinator")
 def api_swap_assignments():
     """SWAP: atomically exchange two assignments' faculties (placements
     preserved). On failure nothing is modified — never half-swapped.
@@ -1307,7 +1411,7 @@ def api_swap_assignments():
 
 # ------------------------------------------------------------------- import
 @api_bp.route("/import/rooms", methods=["POST"])
-@login_required
+@require_role("admin")
 def api_import_rooms():
     # Same pipeline and messages as the Jinja rooms import.
     file = request.files.get("file")
@@ -1320,7 +1424,7 @@ def api_import_rooms():
 
 
 @api_bp.route("/import/workload", methods=["POST"])
-@login_required
+@require_role("admin")
 def api_import_workload():
     # Same pipeline and summary as the Jinja workload import.
     file = request.files.get("file")
@@ -1336,7 +1440,7 @@ def api_import_workload():
 
 # --------------------------------------------------------------- generation
 @api_bp.route("/schedule/run", methods=["POST"])
-@login_required
+@require_role("admin")
 def api_schedule_run():
     # Invokes the EXISTING scheduler with the EXACT same inputs the Jinja
     # route uses (same time limit, same persistence semantics).
@@ -1532,7 +1636,7 @@ def api_schedule_run():
 
 # ------------------------------------------------------- locked blocks (6E)
 @api_bp.route("/locked-blocks", methods=["GET"])
-@login_required
+@require_role("admin", "coordinator", "viewer")
 def api_locked_blocks_list():
     """READ: return existing interdepartment locked blocks.
 
@@ -1559,7 +1663,7 @@ def api_locked_blocks_list():
 
 
 @api_bp.route("/locked-blocks", methods=["POST"])
-@login_required
+@require_role("admin")
 def api_locked_block_create():
     """CREATE: validate + atomically persist LockedBlock + ScheduledClass.
 
@@ -1612,7 +1716,7 @@ def api_locked_block_create():
 
 
 @api_bp.route("/locked-blocks/<int:bid>/delete", methods=["POST"])
-@login_required
+@require_role("admin")
 def api_locked_block_delete(bid):
     """DELETE/CANCEL: atomically remove a LockedBlock + its ScheduledClass.
 
@@ -1632,7 +1736,7 @@ def api_locked_block_delete(bid):
 
 # ------------------------------------------------ manual editing (6G)
 @api_bp.route("/schedule/classes", methods=["GET"])
-@login_required
+@require_role("admin", "coordinator", "viewer")
 def api_schedule_classes():
     """READ: full scheduled-class list for the interactive editor (6O).
 
@@ -1723,7 +1827,7 @@ def _move_failures_api_error(failures):
 
 
 @api_bp.route("/schedule/classes/<int:cid>/validate-move", methods=["POST"])
-@login_required
+@require_role("admin", "coordinator")
 def api_validate_move(cid):
     """DRY-RUN: check whether a manual move would be valid (no mutation).
 
@@ -1757,7 +1861,7 @@ def api_validate_move(cid):
 
 
 @api_bp.route("/schedule/classes/<int:cid>/move", methods=["POST"])
-@login_required
+@require_role("admin", "coordinator")
 def api_move_class(cid):
     """MOVE: atomically relocate one scheduled class (day/start/room).
 
@@ -1828,7 +1932,7 @@ def _spec_payload(spec_id):
 
 
 @api_bp.route("/specializations", methods=["GET"])
-@login_required
+@require_role("admin", "coordinator", "viewer")
 def api_specializations_list():
     """READ: list specializations with memberships, slots, and schedule."""
     from backend.models import Specialization
@@ -1840,7 +1944,7 @@ def api_specializations_list():
 
 
 @api_bp.route("/specializations/<int:sid>", methods=["GET"])
-@login_required
+@require_role("admin", "coordinator", "viewer")
 def api_specialization_get(sid):
     payload = _spec_payload(sid)
     if payload is None:
@@ -1849,7 +1953,7 @@ def api_specialization_get(sid):
 
 
 @api_bp.route("/specializations", methods=["POST"])
-@login_required
+@require_role("admin", "coordinator")
 def api_specialization_create():
     """CREATE: {name, enrollment_id, session_type?, block_length?,
     periods_per_week?}. Defaults keep the documented minimal payload
@@ -1883,7 +1987,7 @@ def api_specialization_create():
 
 
 @api_bp.route("/specializations/<int:sid>/delete", methods=["POST"])
-@login_required
+@require_role("admin", "coordinator")
 def api_specialization_delete(sid):
     from backend import specializations as spec_svc
     try:
@@ -1898,7 +2002,7 @@ def api_specialization_delete(sid):
 
 
 @api_bp.route("/specializations/<int:sid>/memberships", methods=["POST"])
-@login_required
+@require_role("admin", "coordinator")
 def api_specialization_membership_upsert(sid):
     """Add/update membership (upsert): {section_id, student_count}."""
     from backend import specializations as spec_svc
@@ -1924,7 +2028,7 @@ def api_specialization_membership_upsert(sid):
 
 @api_bp.route("/specializations/<int:sid>/memberships/delete",
               methods=["POST"])
-@login_required
+@require_role("admin", "coordinator")
 def api_specialization_membership_delete(sid):
     """POST-style delete: {section_id}."""
     from backend import specializations as spec_svc
