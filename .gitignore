@@ -1,7 +1,5 @@
 # ============================================================
 # UniSchedule — root ignore rules (Python/Flask + Node/Vite/React)
-# NOTE: backend/instance/timetable.db is already tracked in Git as intentional
-# demo state. Ignore rules below do not untrack it; do not delete it.
 # ============================================================
 
 # ---------- Python ----------
@@ -62,12 +60,11 @@ frontend/.eslintcache
 backend/instance/*.log
 
 # ---------- SQLite ----------
-# New local database copies stay out of Git. The already-tracked
-# backend/instance/timetable.db is preserved by the negation below.
+# Keep local SQLite databases out of Git.
 *.db
 *.sqlite
 *.sqlite3
-!backend/instance/timetable.db
+backend/instance/*.db
 
 # ---------- Backups ----------
 backups/
