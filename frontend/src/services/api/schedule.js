@@ -46,10 +46,12 @@ export function validateMove(id, { day, start_period, room_id }) {
  * envelope as the dry-run. Call only with the exact payload that was
  * validated.
  */
-export function moveScheduledClass(id, { day, start_period, room_id }) {
-  return api.post(`/api/schedule/classes/${id}/move`, {
+export function moveScheduledClass(id, { day, start_period, room_id, version }) {
+  const body = {
     day,
     start_period,
     room_id,
-  });
+    ...(version !== undefined ? { version } : {}),
+  };
+  return api.post(`/api/schedule/classes/${id}/move`, body);
 }

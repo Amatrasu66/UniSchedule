@@ -8,9 +8,57 @@ API no longer imports through the Jinja route module. Behavior is unchanged:
 same signatures, same queries, same output.
 """
 from flask import abort
+import uuid
 
 from backend.models import (db, Config, Room, Faculty, Section, LabGroup,
                             TeachingAssignment, ScheduledClass)
+
+
+class StaleVersionError(Exception):
+    """Raised when an optimistic-locking version check fails (409 Conflict)."""
+
+    def __init__(self, message, *, expected_version, current_version):
+        super().__init__(message)
+        self.message = message
+        self.expected_version = expected_version
+        self.current_version = current_version
+
+
+def parse_uuid_or_none(value):
+    """Return canonical UUID string if valid, else None (safe for db.Uuid columns)."""
+    if value is None:
+        return None
+    try:
+        return str(uuid.UUID(str(value)))
+    except (ValueError, TypeError, AttributeError):
+        return None
+
+
+def verify_expected_version(obj, expected_version, entity_label="record"):
+    """Raise StaleVersionError if expected_version is provided and stale."""
+    if expected_version is None or obj is None:
+        return
+    current = int(getattr(obj, "version", 1) or 1)
+    try:
+        expected = int(expected_version)
+    except (TypeError, ValueError):
+        raise StaleVersionError(
+            f"Invalid version for {entity_label}. Refresh and try again.",
+            expected_version=expected_version,
+            current_version=current,
+        )
+    if expected != current:
+        raise StaleVersionError(
+            f"This {entity_label} was modified by another user. Refresh and try again.",
+            expected_version=expected,
+            current_version=current,
+        )
+
+
+def bump_version_and_audit(obj, updated_by=None):
+    """Increment optimistic-locking version and record updated_by UUID."""
+    obj.version = int(getattr(obj, "version", 1) or 1) + 1
+    obj.updated_by = parse_uuid_or_none(updated_by)
 
 
 def get_config():

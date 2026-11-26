@@ -10,6 +10,8 @@ Registered from app.py via init_api() (one import + one call at the bottom
 of app.py). All routes live under /api/* and reuse the existing Flask-Login
 session cookie — no new auth system, no tokens, no CORS.
 """
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
 import uuid
 
 from flask import Blueprint, g, jsonify, request
@@ -21,9 +23,10 @@ from backend.auth import (
     invite_supabase_user,
     require_role,
 )
+from backend.helpers import StaleVersionError, parse_uuid_or_none
 from backend.models import (db, Config, Room, Faculty, Program, Enrollment,
                             Section, LabGroup, Subject, TeachingAssignment,
-                            ScheduledClass, AdminUser, UserProfile)
+                            ScheduledClass, AdminUser, UserProfile, SolverRun)
 from backend.scheduler import run_scheduler
 from backend import export as exp
 from backend import csv_import
@@ -66,6 +69,19 @@ def _handle_api_error(err):
         code=err.code, message=err.message, status=err.status,
         details=err.details, field_errors=err.field_errors,
         failures=err.failures)
+
+
+@api_bp.errorhandler(StaleVersionError)
+def _handle_stale_version(err):
+    return error_contract.error_response(
+        code=error_contract.STALE_VERSION,
+        message=err.message,
+        status=409,
+        details={
+            "expected_version": err.expected_version,
+            "current_version": err.current_version,
+        },
+    )
 
 
 @api_bp.errorhandler(404)
@@ -1220,7 +1236,9 @@ def _assignment_json(a):
             "specialization_id": getattr(a, "specialization_id", None),
             "group": a.group_label(),
             "periods_per_week": a.periods_per_week,
-            "block_length": a.block_length}
+            "block_length": a.block_length,
+            "version": getattr(a, "version", 1),
+            "updated_by": str(a.updated_by) if getattr(a, "updated_by", None) else None}
 
 
 def _reassign_api_error(exc):
@@ -1307,8 +1325,12 @@ def api_reassign_assignment(aid):
     from backend import faculty_reassignment as fr_svc
     data = _data()
     faculty_id = _required_int(data, "faculty_id")
+    updated_by = getattr(getattr(g, "current_user", None), "id", None)
     try:
-        assignment, result = fr_svc.reassign_faculty(db, aid, faculty_id)
+        assignment, result = fr_svc.reassign_faculty(
+            db, aid, faculty_id,
+            expected_version=data.get("version"),
+            updated_by=updated_by)
     except fr_svc.FacultyReassignmentError as exc:
         _reassign_api_error(exc)
     if result.noop:
@@ -1381,9 +1403,13 @@ def api_swap_assignments():
     data = _data()
     a_id = _required_int(data, "assignment_a_id")
     b_id = _required_int(data, "assignment_b_id")
+    updated_by = getattr(getattr(g, "current_user", None), "id", None)
     try:
         assignment_a, assignment_b, result = fs_svc.swap_faculty(
-            db, a_id, b_id)
+            db, a_id, b_id,
+            expected_version_a=data.get("version_a"),
+            expected_version_b=data.get("version_b"),
+            updated_by=updated_by)
     except fs_svc.FacultySwapError as exc:
         _swap_api_error(exc)
     if result.noop:
@@ -1438,10 +1464,62 @@ def api_import_workload():
                     "counts": counts, "errors": errors})
 
 
+_SOLVER_EXECUTOR = ThreadPoolExecutor(max_workers=1)
+
+
+def _solver_run_json(run):
+    return {
+        "id": run.id,
+        "status": run.status,
+        "started_by": str(run.started_by) if run.started_by else None,
+        "started_at": run.started_at.isoformat() if run.started_at else None,
+        "finished_at": run.finished_at.isoformat() if run.finished_at else None,
+        "error_message": run.error_message,
+    }
+
+
+@api_bp.route("/schedule/status", methods=["GET"])
+@require_role("admin", "coordinator", "viewer")
+def api_schedule_status():
+    latest = SolverRun.query.order_by(SolverRun.id.desc()).first()
+    active = latest is not None and latest.status in ("queued", "running")
+    return jsonify({
+        "active": active,
+        "run": _solver_run_json(latest) if latest else None,
+    })
+
+
 # --------------------------------------------------------------- generation
 @api_bp.route("/schedule/run", methods=["POST"])
 @require_role("admin")
 def api_schedule_run():
+    # Acquire DB-backed solver lock to prevent concurrent runs across workers.
+    cutoff = datetime.now(timezone.utc) - timedelta(minutes=5)
+    active_run = SolverRun.query.filter(
+        SolverRun.status.in_(["queued", "running"]),
+    ).order_by(SolverRun.id.desc()).first()
+    if active_run is not None:
+        started_at = active_run.started_at
+        if started_at is not None and started_at.tzinfo is None:
+            started_at = started_at.replace(tzinfo=timezone.utc)
+        if started_at is None or started_at >= cutoff:
+            return error_contract.error_response(
+                code=error_contract.SOLVER_BUSY,
+                message="A schedule generation run is already in progress.",
+                status=409,
+                details={"solver_run_id": active_run.id},
+            )
+        active_run.status = "failed"
+        active_run.finished_at = datetime.now(timezone.utc)
+        active_run.error_message = "Timed out"
+
+    run_record = SolverRun(
+        status="running",
+        started_by=parse_uuid_or_none(getattr(getattr(g, "current_user", None), "id", None)),
+    )
+    db.session.add(run_record)
+    db.session.commit()
+
     # Invokes the EXISTING scheduler with the EXACT same inputs the Jinja
     # route uses (same time limit, same persistence semantics).
     # Phase 6E: locked interdepartment blocks enter the solver as fixed
@@ -1498,18 +1576,31 @@ def api_schedule_run():
     except Exception:
         faculty_pref_rows = []
 
-    status, placements, message = run_scheduler(
-        assignments, rooms, faculty_unavail, days, len(periods),
-        cfg.break_after_periods if cfg.break_after_periods else None,
-        cfg.max_consecutive_teaching,
-        time_limit_seconds=30,
-        locked_placements=locked_placements,
-        specialization_data=specialization_data,
-        preferred_theory_rooms=preferred_theory_rooms,
-        faculty_preferences=faculty_pref_rows,
-    )
+    try:
+        future = _SOLVER_EXECUTOR.submit(
+            run_scheduler,
+            assignments, rooms, faculty_unavail, days, len(periods),
+            cfg.break_after_periods if cfg.break_after_periods else None,
+            cfg.max_consecutive_teaching,
+            time_limit_seconds=30,
+            locked_placements=locked_placements,
+            specialization_data=specialization_data,
+            preferred_theory_rooms=preferred_theory_rooms,
+            faculty_preferences=faculty_pref_rows,
+        )
+        status, placements, message = future.result()
+    except Exception as exc:
+        run_record.status = "failed"
+        run_record.finished_at = datetime.now(timezone.utc)
+        run_record.error_message = str(exc)[:500]
+        db.session.commit()
+        raise
 
     if status in ("INFEASIBLE", "NO_SESSIONS", "UNKNOWN", "MODEL_INVALID"):
+        run_record.status = "failed"
+        run_record.finished_at = datetime.now(timezone.utc)
+        run_record.error_message = (message or status)[:500]
+        db.session.commit()
         # FAILURE: preserve the previous schedule — nothing is deleted or
         # written here. Locked-caused infeasibility carries a structured
         # SCHEDULING_INFEASIBLE payload identifying the blocking locks.
@@ -1626,6 +1717,8 @@ def api_schedule_run():
                     SpecializationSlot.query.delete()
     except Exception:
         pass
+    run_record.status = "completed"
+    run_record.finished_at = datetime.now(timezone.utc)
     db.session.commit()
     return jsonify({"ok": True,
                     "message": f"Timetable generated ({status}). {len(placements)} class blocks placed.",
@@ -1724,8 +1817,13 @@ def api_locked_block_delete(bid):
     exists; both rows are removed together (never a dangling class).
     """
     from backend import locked_blocks as lb_svc
+    data = _data() if request.is_json else {}
+    updated_by = getattr(getattr(g, "current_user", None), "id", None)
     try:
-        lb_svc.delete_locked_block(db, bid)
+        lb_svc.delete_locked_block(
+            db, bid,
+            expected_version=data.get("version"),
+            updated_by=updated_by)
     except lb_svc.LockedBlockError as exc:
         payload = exc.to_payload()
         raise ApiError(payload["error"], 404 if "does not exist" in payload["error"] else 422,
@@ -1791,7 +1889,9 @@ def _scheduled_class_json(sc):
             "specialization_id": specialization_id,
             "specialization": specialization,
             "run_id": sc.run_id, "is_locked": bool(sc.is_locked),
-            "slot_id": sc.slot_id, "locked_block_id": sc.locked_block_id}
+            "slot_id": sc.slot_id, "locked_block_id": sc.locked_block_id,
+            "version": getattr(sc, "version", 1),
+            "updated_by": str(sc.updated_by) if getattr(sc, "updated_by", None) else None}
 
 
 def _manual_edit_api_error(exc):
@@ -1874,9 +1974,12 @@ def api_move_class(cid):
     day = _require_str(data, "day")
     start_period = _required_int(data, "start_period")
     room_id = _required_int(data, "room_id")
+    updated_by = getattr(getattr(g, "current_user", None), "id", None)
     try:
         sc, result = me_svc.move_scheduled_class(
-            db, cid, day=day, start_period=start_period, room_id=room_id)
+            db, cid, day=day, start_period=start_period, room_id=room_id,
+            expected_version=data.get("version"),
+            updated_by=updated_by)
     except me_svc.ManualEditError as exc:
         _manual_edit_api_error(exc)
     if result.noop:

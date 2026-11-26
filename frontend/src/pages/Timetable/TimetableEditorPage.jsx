@@ -418,6 +418,7 @@ function MoveDialog({ cls, days, periods, rooms, classes, open, onOpenChange, on
   const [revalidateHint, setRevalidateHint] = useState(false);
   const [validData, setValidData] = useState(null);
   const [validatedPayload, setValidatedPayload] = useState(null);
+  const [staleConflict, setStaleConflict] = useState(false);
   const validation = useMutation((payload) => validateMove(cls.id, payload));
   const apply = useMutation((payload) => moveScheduledClass(cls.id, payload));
 
@@ -491,7 +492,11 @@ function MoveDialog({ cls, days, periods, rooms, classes, open, onOpenChange, on
 
   async function handleApply() {
     if (phase !== "valid" || !validatedPayload || busy) return;
-    const result = await apply.execute(validatedPayload);
+    setStaleConflict(false);
+    const result = await apply.execute({
+      ...validatedPayload,
+      ...(cls.version !== undefined ? { version: cls.version } : {}),
+    });
     if (result.ok) {
       if (result.data.noop) {
         toast.success("No changes needed — the class is already there.");
@@ -503,10 +508,16 @@ function MoveDialog({ cls, days, periods, rooms, classes, open, onOpenChange, on
       // nothing; validation and apply-failures never reach here.
       emitOnSuccess(result, MOVE_DOMAINS);
     } else if (result.error) {
-      // Possible stale schedule (another mutation landed in between):
-      // surface the authoritative error and recover via refetch.
-      toast.error(result.error.message || "The move could not be applied.", { title: "Apply failed" });
-      onStale();
+      if (result.error.status === 409 || result.error.code === "STALE_VERSION") {
+        setStaleConflict(true);
+        toast.error(
+          result.error.message || "This class was modified by another user. Refresh and try again.",
+          { title: "Schedule out of date" }
+        );
+      } else {
+        toast.error(result.error.message || "The move could not be applied.", { title: "Apply failed" });
+        onStale();
+      }
     }
   }
 
@@ -524,6 +535,25 @@ function MoveDialog({ cls, days, periods, rooms, classes, open, onOpenChange, on
         </DialogHeader>
 
         <div className="space-y-5">
+          {staleConflict ? (
+            <Alert variant="destructive" role="alert">
+              <AlertTitle>Schedule out of date</AlertTitle>
+              <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
+                <span>Another staff member modified this class. Refresh the timetable before moving it.</span>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    onStale();
+                    onOpenChange(false);
+                  }}
+                >
+                  Refresh schedule
+                </Button>
+              </AlertDescription>
+            </Alert>
+          ) : null}
           <section aria-label="Current placement">
             <h3 className="mb-1.5 text-sm font-semibold text-ink">Current</h3>
             <CurrentPlacement cls={cls} periods={periods} />
