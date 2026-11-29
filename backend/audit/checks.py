@@ -7,10 +7,31 @@ from collections import defaultdict
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from sqlalchemy.exc import SQLAlchemyError
+
 from backend import schedule_rules as rules
 
-DEFAULT_DB = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                           "instance", "timetable.db")
+DEFAULT_DB = None
+
+
+class _SAReadOnlyConn:
+    """Thin adapter so load_snapshot() can run SELECTs on a SQLAlchemy Connection."""
+
+    def __init__(self, sa_conn):
+        self._conn = sa_conn
+
+    def execute(self, sql):
+        from sqlalchemy import text as sa_text
+        return self._conn.execute(sa_text(sql))
+
+
+def _table_names(conn):
+    if isinstance(conn, sqlite3.Connection):
+        return {r[0] for r in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'")}
+    from sqlalchemy import inspect as sa_inspect
+    raw = conn._conn if isinstance(conn, _SAReadOnlyConn) else conn
+    return set(sa_inspect(raw).get_table_names())
 
 # Core tables/columns the audit reads. Everything here exists both
 # pre- and post-Phase-6C, so legacy databases stay auditable.
@@ -38,7 +59,11 @@ def open_readonly(db_path):
 
 
 def _table_cols(conn, table):
-    return {r[1] for r in conn.execute(f'PRAGMA table_info("{table}")')}
+    if isinstance(conn, sqlite3.Connection):
+        return {r[1] for r in conn.execute(f'PRAGMA table_info("{table}")')}
+    from sqlalchemy import inspect as sa_inspect
+    raw = conn._conn if isinstance(conn, _SAReadOnlyConn) else conn
+    return {c["name"] for c in sa_inspect(raw).get_columns(table)}
 
 
 def check_required_schema(conn):
@@ -47,8 +72,7 @@ def check_required_schema(conn):
     Only core audit inputs are required. Phase 6C additions are reported
     separately as a NOTE by report_6c_footprint(), never as an error.
     """
-    tables = {r[0] for r in conn.execute(
-        "SELECT name FROM sqlite_master WHERE type='table'")}
+    tables = _table_names(conn)
     problems = []
     for t in REQUIRED_TABLES:
         if t not in tables:
@@ -120,7 +144,7 @@ def load_snapshot(conn):
         for r in conn.execute("SELECT id, unavailable_slots FROM faculty"):
             slots = {(t.strip()) for t in (r[1] or "").split(",") if t.strip()}
             faculty_unavailable[r[0]] = slots
-    except sqlite3.OperationalError:
+    except (sqlite3.OperationalError, SQLAlchemyError):
         faculty_unavailable = {}
 
     # Phase 6F: specialization link on assignments (absent column ->
@@ -136,7 +160,7 @@ def load_snapshot(conn):
     try:
         for r in conn.execute("SELECT id, enrollment_id FROM section"):
             sec_enrollment[r[0]] = r[1]
-    except sqlite3.OperationalError:
+    except (sqlite3.OperationalError, SQLAlchemyError):
         sec_enrollment = {}
 
     assignments = {}
@@ -191,7 +215,7 @@ def load_snapshot(conn):
                                 "locked_block_id": r[7]})
         else:
             raise sqlite3.OperationalError("no lock columns")
-    except sqlite3.OperationalError:
+    except (sqlite3.OperationalError, SQLAlchemyError):
         for r in conn.execute(
                 "SELECT id, assignment_id, day, start_period, length, room_id "
                 "FROM scheduled_class ORDER BY id"):
@@ -201,8 +225,7 @@ def load_snapshot(conn):
                             "locked_block_id": None})
 
     locked_blocks = []
-    tables = {r[0] for r in conn.execute(
-        "SELECT name FROM sqlite_master WHERE type='table'")}
+    tables = _table_names(conn)
     if "locked_block" in tables:
         lb_cols = _table_cols(conn, "locked_block")
         has_assign = "assignment_id" in lb_cols
@@ -235,13 +258,12 @@ def load_snapshot(conn):
                         "day": r[6], "start_period": r[7], "length": r[8],
                         "room_id": r[9], "room_locked": bool(r[10]),
                         "department": r[11], "is_external": bool(r[12])})
-        except sqlite3.OperationalError:
+        except (sqlite3.OperationalError, SQLAlchemyError):
             locked_blocks = []
 
     # Phase 6F: specializations / memberships / slots (read-only SELECTs;
     # absent tables -> legacy-compatible empty lists, never a migration).
-    tables = {r[0] for r in conn.execute(
-        "SELECT name FROM sqlite_master WHERE type='table'")}
+    tables = _table_names(conn)
     specializations, memberships, spec_slots = [], [], []
     if "specialization" in tables:
         try:
@@ -253,7 +275,7 @@ def load_snapshot(conn):
                     "id": r[0], "name": r[1], "enrollment_id": r[2],
                     "session_type": r[3], "block_length": r[4],
                     "periods_per_week": r[5]})
-        except sqlite3.OperationalError:
+        except (sqlite3.OperationalError, SQLAlchemyError):
             specializations = []
     if "specialization_membership" in tables:
         try:
@@ -263,7 +285,7 @@ def load_snapshot(conn):
                 memberships.append({
                     "id": r[0], "specialization_id": r[1],
                     "section_id": r[2], "student_count": r[3]})
-        except sqlite3.OperationalError:
+        except (sqlite3.OperationalError, SQLAlchemyError):
             memberships = []
     if "specialization_slot" in tables:
         try:
@@ -273,7 +295,7 @@ def load_snapshot(conn):
                 spec_slots.append({
                     "id": r[0], "specialization_id": r[1], "day": r[2],
                     "start_period": r[3], "length": r[4]})
-        except sqlite3.OperationalError:
+        except (sqlite3.OperationalError, SQLAlchemyError):
             spec_slots = []
     # Fill spec group sizes from membership totals (source of truth for
     # room-capacity checks below).

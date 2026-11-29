@@ -43,7 +43,7 @@ npm run dev                     # Proxies /api, /export, /import/sample to :5050
 
 ## Environment Setup
 
-Copy `.env.example` to `.env` at the repository root and configure your environment variables (`DATABASE_URL`, `SECRET_KEY`, `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `INSTITUTION_NAME`). Never commit `.env` or local `.db` files. See [Deployment & Operations](docs/deployment.md) for full details.
+Copy `.env.example` to `.env` at the repository root and configure your Supabase PostgreSQL and Auth environment variables (`DATABASE_URL`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `SECRET_KEY`, `INSTITUTION_NAME`, and `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY` for `frontend/.env`). Local development and production both connect directly to Supabase PostgreSQL via `DATABASE_URL` — local SQLite runtime databases are disabled. Never commit `.env` or `.db` files. See [Deployment & Operations](docs/deployment.md) for full details.
 
 ## Test Commands
 

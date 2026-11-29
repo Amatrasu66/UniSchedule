@@ -53,7 +53,7 @@ npm run build
 cd ..
 
 # Start single-origin production server
-gunicorn backend.app:app --bind 0.0.0.0:$PORT --workers 2 --timeout 90
+gunicorn backend.app:app --bind 0.0.0.0:$PORT --workers 1 --threads 4 --timeout 120
 ```
 Flask serves the compiled bundle from `frontend/dist/` with an SPA fallback for non-API GET requests while preserving 405 Method Not Allowed semantics for API routes.
 
@@ -65,10 +65,10 @@ Copy `.env.example` to `.env` in the repository root. Never commit `.env` or sen
 
 | Variable | Default | Purpose |
 | :--- | :--- | :--- |
-| `DATABASE_URL` | `sqlite:///timetable.db` | Database connection URI (`sqlite:///timetable.db` or PostgreSQL URI). |
-| `SECRET_KEY` | *(Generated on boot)* | Cryptographic key used to sign session cookies. **Must be fixed in production.** |
-| `ADMIN_USERNAME` | `admin` | Initial administrator login username created on first run. |
-| `ADMIN_PASSWORD` | *(Generated on boot)* | Initial administrator login password. If unset, a random password is printed once to the console. |
+| `DATABASE_URL` | *(Required)* | Supabase PostgreSQL Session Pooler URI (`postgresql://...`) for both local dev and production. |
+| `SUPABASE_URL` | *(Required)* | Supabase project URL (`https://<project-ref>.supabase.co`). |
+| `SUPABASE_SERVICE_ROLE_KEY` | *(Required)* | Backend-only Supabase service-role key for JWT/user verification. |
+| `SECRET_KEY` | *(Generated on boot)* | Cryptographic key used to sign Flask sessions. **Must be fixed in production.** |
 | `INSTITUTION_NAME` | `UniSchedule Demo` | Institutional title displayed on dashboard and session headers. |
 
 ---
@@ -77,10 +77,10 @@ Copy `.env.example` to `.env` in the repository root. Never commit `.env` or sen
 
 Following Phase 6V hardening, UniSchedule implements strict operational safety practices:
 
-1. **State Isolation**: Database mutation, migration tests, and solver benchmarks use isolated temporary SQLite databases (`tempfile.NamedTemporaryFile`) and never mutate reference demo files.
-2. **Copy-on-Write Migrations**: Production database upgrades operate on verified copies using `python -m backend.migrate --db <path.db> upgrade` before swapping files into production.
-3. **Audit Safety**: The standalone audit CLI (`python -m backend.audit_schedule`) strictly opens SQLite with `uri=True` and `mode=ro` preventing any schema creation or row mutation.
-4. **Session-Cookie Security**: The React frontend communicates strictly over same-origin requests using HTTP-only session cookies. No JWTs, access tokens, or credentials are stored in `localStorage` or `sessionStorage`.
+1. **State Isolation**: Automated tests (`TESTING=True`) use ephemeral in-memory or temporary databases (`sqlite:///:memory:` / `tmp_path`) and explicitly refuse any `supabase.co` or `pooler.supabase.com` connection string.
+2. **PostgreSQL Migrations**: Database upgrades run directly against `DATABASE_URL` via `python -m backend.migrate upgrade`.
+3. **Audit Safety**: The standalone audit CLI (`python -m backend.audit_schedule`) connects to `DATABASE_URL` in a `SET TRANSACTION READ ONLY` PostgreSQL transaction, preventing any schema creation or row mutation.
+4. **Supabase Auth**: Authentication uses Supabase Auth Bearer JWTs verified by the backend; local `AdminUser` password login is disabled outside of test mode.
 5. **Deterministic Diagnostics**: Solver infeasibility returns detailed conflict metadata (e.g. blocking locked block IDs) to administrators while preventing internal server crashes.
 
 ---

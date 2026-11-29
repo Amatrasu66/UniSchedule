@@ -59,11 +59,14 @@ frontend/.eslintcache
 *.log
 backend/instance/*.log
 
-# ---------- SQLite ----------
-# Keep local SQLite databases out of Git.
+# ---------- SQLite & local instance ----------
+# Keep local SQLite databases and instance directories out of Git.
 *.db
+*.db-wal
+*.db-shm
 *.sqlite
 *.sqlite3
+backend/instance/
 backend/instance/*.db
 
 # ---------- Backups ----------

@@ -15,15 +15,11 @@ test:
 	cd frontend && npm run lint && npm test && npm run build
 
 migrate:
-	@if [ -z "$(DB)" ] && [ -z "$(DATABASE_URL)" ]; then \
-		echo "Usage: make migrate DB=path/to/copy.db  OR  DATABASE_URL=postgresql://... make migrate"; \
+	@if [ -z "$(DATABASE_URL)" ]; then \
+		echo "Usage: DATABASE_URL=postgresql://... make migrate (or set DATABASE_URL in .env)"; \
 		exit 2; \
 	fi
-	@if [ -n "$(DB)" ]; then \
-		$(PYTHON) -m backend.migrate --db "$(DB)" upgrade; \
-	else \
-		$(PYTHON) -m backend.migrate upgrade; \
-	fi
+	$(PYTHON) -m backend.migrate upgrade
 
 seed:
 	$(PYTHON) -m backend.seed_demo

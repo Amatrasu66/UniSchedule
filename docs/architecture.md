@@ -35,9 +35,9 @@ Flask 3.0 Backend (backend/app.py, served as backend.app:app)
    │
    └── Data & Storage Layer:
        ├── SQLAlchemy 3.1 ORM (backend/models.py)
-       ├── SQLite (default: backend/instance/timetable.db) or PostgreSQL
+       ├── Supabase PostgreSQL (via DATABASE_URL)
        ├── Linear Migration Runner (backend/migrate.py, 6c → 6e → 6f → 6j)
-       └── Automated Backup Engine (backend/backup.py)
+       └── PostgreSQL Backup Helper (backend/backup.py via pg_dump)
 ```
 
 In production, UniSchedule operates as a single-origin deployment served by Gunicorn: Flask serves the compiled React production bundle (`frontend/dist/`) with an SPA fallback while maintaining dedicated handling for `/api/*` routes and download endpoints.
@@ -70,7 +70,7 @@ timetable-V3/
 │   ├── validators.py            Entity input normalizers (room name normalization, input cleansing)
 │   ├── csv_import.py            Transactional CSV import pipeline for rooms and workload
 │   ├── export.py                Timetable grid builders for Excel (.xlsx), CSV, and printable HTML
-│   ├── backup.py                Automated timestamped SQLite database snapshot utility
+│   ├── backup.py                PostgreSQL backup utility (`pg_dump` against `DATABASE_URL`)
 │   ├── migrate.py               Versioned migration runner with dry-run inspection and safety guards
 │   ├── migrations/              Linear database migrations:
 │   │   ├── versions/
@@ -83,8 +83,7 @@ timetable-V3/
 │   ├── seed_demo.py             Demo database populator using sample CSV datasets
 │   ├── requirements.txt         Pinned Python dependencies
 │   ├── sample_data/             Sample CSV datasets (rooms_sample.csv, workload_sample.csv)
-│   ├── tests/                   Pytest test suite (633 automated tests across 27 test modules)
-│   └── instance/                Local application storage (SQLite database files, backups)
+│   └── tests/                   Pytest test suite (automated tests across isolated in-memory/temp DBs)
 │
 ├── frontend/
 │   ├── src/
@@ -231,10 +230,10 @@ The specializations module (`backend/specializations.py`) coordinates elective g
 UniSchedule includes a standalone, read-only schedule audit utility (`backend/audit_schedule.py`):
 
 ```bash
-python -m backend.audit_schedule --db backend/instance/timetable.db
+python -m backend.audit_schedule
 ```
 
-The audit tool connects using SQLite read-only mode (`mode=ro`), guaranteeing no schema mutations or admin creation, and verifies:
+The audit tool connects to `DATABASE_URL` in a `READ ONLY` PostgreSQL transaction (or `--db <path.db>` in offline SQLite mode=ro for tests), guaranteeing no schema mutations or admin creation, and verifies:
 - Room occupancy and capacity compliance
 - Faculty availability and double-booking checks
 - Section and lab group isolation
@@ -306,8 +305,8 @@ Typography uses **Inter** for UI elements and **Source Serif 4** for display hea
 
 ## Database & Migrations
 
-- **Default Engine**: SQLite (`backend/instance/timetable.db`).
-- **Production Engine**: PostgreSQL supported by setting `DATABASE_URL=postgresql://user:pass@host:5432/dbname`.
+- **Runtime Engine**: Supabase PostgreSQL (`DATABASE_URL=postgresql://...` — required for both local dev and production; local SQLite runtime is disabled).
+- **Test Engine**: Ephemeral in-memory SQLite (`sqlite:///:memory:`) when `TESTING=True` (never connects to Supabase).
 - **Versioned Migration Runner (`backend/migrate.py`)**:
   Linear migration chain (`6c → 6e → 6f → 6j`):
   - `6c`: Additive schema for locked blocks, preferences, and section home rooms.

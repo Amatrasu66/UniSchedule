@@ -154,23 +154,31 @@ def resolve_authenticated_user():
         )
         return None
 
-    # Fallback for legacy/test Flask-Login session cookies (AdminUser).
-    from flask_login import current_user
-    try:
-        is_auth = getattr(current_user, "is_authenticated", False)
-    except Exception:
-        is_auth = False
-    if is_auth:
-        role = getattr(current_user, "role", "admin")
-        email = getattr(current_user, "email", None) or getattr(current_user, "username", "admin")
-        g.current_user = AuthenticatedUser(
-            id=str(current_user.get_id()),
-            email=email,
-            full_name=getattr(current_user, "full_name", email),
-            role=role,
-            is_active=bool(getattr(current_user, "is_active", True)),
-        )
-        return None
+    # Fallback for legacy/test Flask-Login session cookies (AdminUser) in test mode only.
+    from flask import current_app
+    import sys
+    is_test_mode = (
+        current_app.config.get("TESTING", False)
+        or os.environ.get("TESTING", "").strip().lower() in ("1", "true", "yes")
+        or "pytest" in sys.modules
+    )
+    if is_test_mode:
+        from flask_login import current_user
+        try:
+            is_auth = getattr(current_user, "is_authenticated", False)
+        except Exception:
+            is_auth = False
+        if is_auth:
+            role = getattr(current_user, "role", "admin")
+            email = getattr(current_user, "email", None) or getattr(current_user, "username", "admin")
+            g.current_user = AuthenticatedUser(
+                id=str(current_user.get_id()),
+                email=email,
+                full_name=getattr(current_user, "full_name", email),
+                role=role,
+                is_active=bool(getattr(current_user, "is_active", True)),
+            )
+            return None
 
     return error_contract.error_response(
         code=error_contract.AUTH_REQUIRED,

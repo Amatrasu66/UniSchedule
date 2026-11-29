@@ -6,9 +6,9 @@ connections in unit tests).
 
 Usage (from the repository root):
 
-    python -m backend.migrate --db <path-to-copy.db> upgrade
+    python -m backend.migrate upgrade
     python -m backend.migrate --url postgresql://... upgrade
-    DATABASE_URL=postgresql://... python -m backend.migrate upgrade
+    python -m backend.migrate --db <path-to-test.db> upgrade
 """
 import argparse
 import importlib
@@ -16,6 +16,7 @@ import os
 import pkgutil
 import sys
 from datetime import datetime, timezone
+from dotenv import load_dotenv
 
 from sqlalchemy import create_engine
 
@@ -23,7 +24,11 @@ from backend import migrations  # noqa: F401  (ensures package import path)
 import backend.migrations.versions as versions_pkg
 from backend.migrations.versions._helpers import exec_sql, is_sqlite_conn
 
-LIVE_DB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "instance", "timetable.db")
+_BACKEND_DIR = os.path.dirname(os.path.abspath(__file__))
+_ROOT_DIR = os.path.dirname(_BACKEND_DIR)
+load_dotenv()
+if os.path.isfile(os.path.join(_ROOT_DIR, ".env")):
+    load_dotenv(os.path.join(_ROOT_DIR, ".env"))
 
 
 def normalize_database_url(url: str) -> str:
@@ -145,10 +150,8 @@ def cmd_downgrade(conn, args):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="UniSchedule DB migrations")
-    parser.add_argument("--db", default=None, help="SQLite file to migrate (a COPY, never live)")
+    parser.add_argument("--db", default=None, help="Explicit SQLite file path (tests only)")
     parser.add_argument("--url", default=None, help="SQLAlchemy database URL (defaults to DATABASE_URL)")
-    parser.add_argument("--allow-live", action="store_true",
-                        help="Required to touch the live backend/instance/timetable.db")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("status")
     sub.add_parser("upgrade")
@@ -157,16 +160,11 @@ def main(argv=None):
     args = parser.parse_args(argv)
 
     if args.db:
-        live = os.path.abspath(LIVE_DB) == os.path.abspath(args.db)
-        if live and not args.allow_live:
-            print(f"REFUSED: {args.db} is the live database. "
-                  f"Migrate a copy, or pass --allow-live explicitly.")
-            return 2
         db_url = f"sqlite:///{os.path.abspath(args.db)}"
     else:
-        raw_url = args.url or os.environ.get("DATABASE_URL")
+        raw_url = (args.url or os.environ.get("DATABASE_URL") or "").strip()
         if not raw_url:
-            print("ERROR: Provide --db <path>, --url <url>, or set DATABASE_URL.")
+            print("ERROR: DATABASE_URL is required (or pass --url <url> / --db <test-sqlite-path>).")
             return 2
         db_url = normalize_database_url(raw_url)
 

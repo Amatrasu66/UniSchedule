@@ -50,7 +50,21 @@ register_blueprint_error_handlers(auth_bp)
 
 @auth_bp.route("/login", methods=["POST"])
 def api_login():
-    # Same credential check as the Jinja login; only the representation differs.
+    import os
+    import sys
+    from flask import current_app
+    is_test_mode = (
+        current_app.config.get("TESTING", False)
+        or os.environ.get("TESTING", "").strip().lower() in ("1", "true", "yes")
+        or "pytest" in sys.modules
+    )
+    if not is_test_mode:
+        return error_contract.error_response(
+            code=error_contract.AUTH_REQUIRED,
+            message="Local password login is disabled. Sign in with Supabase Auth.",
+            status=401,
+        )
+    # Legacy session login for automated tests only.
     if current_user.is_authenticated:
         return jsonify({"ok": True, "username": current_user.username,
                         "message": "Already signed in."})
