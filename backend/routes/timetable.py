@@ -1,0 +1,573 @@
+"""Domain routes: timetable."""
+from flask import Blueprint, g, jsonify, request
+from sqlalchemy import func
+
+from backend import errors as error_contract
+from backend.auth import VALID_ROLES, invite_supabase_user, require_role
+from backend.helpers import StaleVersionError, parse_uuid_or_none
+from backend.models import (
+    AdminUser,
+    Config,
+    Enrollment,
+    Faculty,
+    LabGroup,
+    Program,
+    Room,
+    ScheduledClass,
+    Section,
+    SolverRun,
+    Subject,
+    TeachingAssignment,
+    UserProfile,
+    db,
+)
+from backend.routes.common import (
+    ApiError,
+    TIMETABLE_VIEWS,
+    _assignment_json,
+    _cell_json,
+    _config_json,
+    _data,
+    _faculty_json,
+    _faculty_load_map,
+    _get_config,
+    _lane_rows_json,
+    _optional_int,
+    _require_str,
+    _required_int,
+    _room_json,
+    _scheduled_class_json,
+    _section_json,
+    _view_title_json,
+    register_blueprint_error_handlers,
+)
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
+import uuid
+from backend import api_routes as api_facade
+from backend import helpers as _helpers
+
+timetable_bp = Blueprint("timetable", __name__, url_prefix="/api")
+register_blueprint_error_handlers(timetable_bp)
+
+
+@timetable_bp.route("/timetable", methods=["GET"])
+@require_role("admin", "coordinator", "viewer")
+def api_timetable_home():
+    return jsonify({
+        "sections": [{"id": s.id, "name": s.name} for s in Section.query.all()],
+        "faculty": [{"id": f.id, "name": f.name}
+                    for f in Faculty.query.order_by(Faculty.name).all()],
+        "rooms": [{"id": r.id, "name": r.name} for r in Room.query.order_by(Room.name).all()],
+        "has_schedule": ScheduledClass.query.count() > 0,
+    })
+
+
+@timetable_bp.route("/timetable/<view>/<int:obj_id>", methods=["GET"])
+@require_role("admin", "coordinator", "viewer")
+def api_timetable_view(view, obj_id):
+    # Reuse the shared timetable query helper so filtering semantics are identical.
+    from backend.helpers import get_view_classes
+    title = _view_title_json(view, obj_id)
+    cfg = _get_config()
+    days, periods = cfg.day_list(), cfg.period_list()
+    classes = get_view_classes(view, obj_id)
+    extra = None
+    if view == "faculty":
+        total = db.session.query(
+            func.coalesce(func.sum(TeachingAssignment.periods_per_week), 0)
+        ).filter_by(faculty_id=obj_id).scalar()
+        fac = Faculty.query.get(obj_id)
+        extra = f"Weekly teaching load: {total} hrs" + (
+            f" (max {fac.weekly_max_hours} hrs)" if fac.weekly_max_hours else "")
+    return jsonify({"title": title, "view": view, "obj_id": obj_id,
+                    "days": days, "periods": periods, "extra": extra,
+                    "day_rows": _lane_rows_json(classes, days, periods)})
+
+
+@timetable_bp.route("/timetable/free", methods=["GET"])
+@require_role("admin", "coordinator", "viewer")
+def api_free_faculty():
+    cfg = _get_config()
+    days, periods = cfg.day_list(), cfg.period_list()
+    faculty = Faculty.query.order_by(Faculty.name).all()
+    selected_day = request.args.get("day", days[0] if days else None)
+    has_schedule = ScheduledClass.query.count() > 0
+    # Same busy-cell semantics as the Jinja view: one label per busy
+    # (faculty, period), blocks expanded over the periods they cover.
+    busy = []
+    rows = ScheduledClass.query.join(TeachingAssignment).filter(
+        ScheduledClass.day == selected_day).all()
+    for sc in rows:
+        a = sc.assignment
+        room_name = sc.room.name if sc.room else "?"
+        label = f"{a.subject.name} · {a.group_label()} · Room {room_name}"
+        for p in range(sc.start_period, sc.start_period + sc.length):
+            busy.append({"faculty_id": a.faculty_id, "period": p, "label": label})
+    payload = {"days": days, "periods": periods,
+               "faculty": [{"id": f.id, "name": f.name} for f in faculty],
+               "selected_day": selected_day, "busy": busy,
+               "break_after": cfg.break_after_periods,
+               "has_schedule": has_schedule}
+    if not has_schedule:
+        payload["warning"] = ("No timetable has been generated yet — everyone will show "
+                              "as free. Generate one first.")
+    return jsonify(payload)
+
+
+_SOLVER_EXECUTOR = ThreadPoolExecutor(max_workers=1)
+
+
+def _solver_run_json(run):
+    return {
+        "id": run.id,
+        "status": run.status,
+        "started_by": str(run.started_by) if run.started_by else None,
+        "started_at": run.started_at.isoformat() if run.started_at else None,
+        "finished_at": run.finished_at.isoformat() if run.finished_at else None,
+        "error_message": run.error_message,
+    }
+
+
+@timetable_bp.route("/schedule/status", methods=["GET"])
+@require_role("admin", "coordinator", "viewer")
+def api_schedule_status():
+    latest = SolverRun.query.order_by(SolverRun.id.desc()).first()
+    active = latest is not None and latest.status in ("queued", "running")
+    return jsonify({
+        "active": active,
+        "run": _solver_run_json(latest) if latest else None,
+    })
+
+
+# --------------------------------------------------------------- generation
+@timetable_bp.route("/schedule/run", methods=["POST"])
+@require_role("admin")
+def api_schedule_run():
+    # Acquire DB-backed solver lock to prevent concurrent runs across workers.
+    cutoff = datetime.now(timezone.utc) - timedelta(minutes=5)
+    active_run = SolverRun.query.filter(
+        SolverRun.status.in_(["queued", "running"]),
+    ).order_by(SolverRun.id.desc()).first()
+    if active_run is not None:
+        started_at = active_run.started_at
+        if started_at is not None and started_at.tzinfo is None:
+            started_at = started_at.replace(tzinfo=timezone.utc)
+        if started_at is None or started_at >= cutoff:
+            return error_contract.error_response(
+                code=error_contract.SOLVER_BUSY,
+                message="A schedule generation run is already in progress.",
+                status=409,
+                details={"solver_run_id": active_run.id},
+            )
+        active_run.status = "failed"
+        active_run.finished_at = datetime.now(timezone.utc)
+        active_run.error_message = "Timed out"
+
+    run_record = SolverRun(
+        status="running",
+        started_by=parse_uuid_or_none(getattr(getattr(g, "current_user", None), "id", None)),
+    )
+    db.session.add(run_record)
+    db.session.commit()
+
+    # Invokes the EXISTING scheduler with the EXACT same inputs the Jinja
+    # route uses (same time limit, same persistence semantics).
+    # Phase 6E: locked interdepartment blocks enter the solver as fixed
+    # pre-solve occupancy (never moved); on SUCCESS only non-locked rows
+    # are replaced, on FAILURE the previous schedule is preserved untouched.
+    cfg = _get_config()
+    assignments = TeachingAssignment.query.all()
+    rooms = Room.query.all()
+    faculty_unavail = {f.id: f.unavailable_set() for f in Faculty.query.all()}
+    days = cfg.day_list()
+    periods = cfg.period_list()
+    try:
+        from backend import locked_blocks as lb_svc
+        locked_placements = lb_svc.query_locked_placements()
+    except Exception:
+        locked_placements = []
+    locked_ids = sorted({p.get("locked_block_id") for p in locked_placements
+                         if p.get("locked_block_id") is not None})
+
+    # Phase 6F: specialization cohorts enter the solver as synchronized
+    # sessions (same day/start per session index; rooms/faculty may differ).
+    try:
+        from backend import specializations as spec_svc
+        specialization_data = spec_svc.query_spec_info(db)
+    except Exception:
+        specialization_data = {}
+    # Drop empty specs (no memberships): configured but not schedulable.
+    specialization_data = {sid: info for sid, info in
+                           (specialization_data or {}).items()
+                           if (info.get("section_ids") and
+                               (info.get("total_students", 0) or 0) > 0)}
+
+    # Phase 6I: section home-room preferences enter the solver as a
+    # strictly subordinate soft objective (never a constraint). Dangling
+    # ids (room deleted after configuration) are dropped by the
+    # scheduler normalizer; a missing column on legacy databases means
+    # no preferences at all.
+    try:
+        preferred_theory_rooms = {
+            s.id: s.preferred_theory_room_id
+            for s in Section.query.all()
+            if getattr(s, "preferred_theory_room_id", None) is not None
+        }
+    except Exception:
+        preferred_theory_rooms = {}
+
+    # Phase 6J: faculty custom preferences enter the solver the same way
+    # (soft objective only, never a constraint). Malformed/legacy rows
+    # are dropped by the scheduler normalizer; a missing table on legacy
+    # databases means no preferences at all.
+    try:
+        from backend import faculty_preferences as fp_svc
+        faculty_pref_rows = fp_svc.query_scheduler_rows(db)
+    except Exception:
+        faculty_pref_rows = []
+
+    from types import SimpleNamespace
+
+    def _snapshot_assignment(a):
+        sz = a.group_size()
+        lbl = a.group_label()
+        key = a.group_key()
+        return SimpleNamespace(
+            id=a.id,
+            faculty_id=a.faculty_id,
+            subject_id=a.subject_id,
+            session_type=a.session_type,
+            section_id=a.section_id,
+            lab_group_id=a.lab_group_id,
+            periods_per_week=a.periods_per_week,
+            block_length=a.block_length,
+            specialization_id=getattr(a, "specialization_id", None),
+            lab_group=SimpleNamespace(id=a.lab_group.id, name=a.lab_group.name, student_count=a.lab_group.student_count) if getattr(a, "lab_group", None) is not None else None,
+            group_size=lambda _sz=sz: _sz,
+            group_label=lambda _lbl=lbl: _lbl,
+            group_key=lambda _key=key: _key,
+        )
+
+    def _snapshot_room(r):
+        return SimpleNamespace(
+            id=r.id,
+            name=r.name,
+            room_type=r.room_type,
+            capacity=r.capacity,
+            equipment_count=r.equipment_count,
+        )
+
+    snap_assignments = [_snapshot_assignment(a) for a in assignments]
+    snap_rooms = [_snapshot_room(r) for r in rooms]
+
+    try:
+        future = _SOLVER_EXECUTOR.submit(
+            api_facade.run_scheduler,
+            snap_assignments, snap_rooms, faculty_unavail, days, len(periods),
+            cfg.break_after_periods if cfg.break_after_periods else None,
+            cfg.max_consecutive_teaching,
+            time_limit_seconds=30,
+            locked_placements=locked_placements,
+            specialization_data=specialization_data,
+            preferred_theory_rooms=preferred_theory_rooms,
+            faculty_preferences=faculty_pref_rows,
+        )
+        status, placements, message = future.result()
+    except Exception as exc:
+        run_record.status = "failed"
+        run_record.finished_at = datetime.now(timezone.utc)
+        run_record.error_message = str(exc)[:500]
+        db.session.commit()
+        raise
+
+    if status in ("INFEASIBLE", "NO_SESSIONS", "UNKNOWN", "MODEL_INVALID"):
+        run_record.status = "failed"
+        run_record.finished_at = datetime.now(timezone.utc)
+        run_record.error_message = (message or status)[:500]
+        db.session.commit()
+        # FAILURE: preserve the previous schedule — nothing is deleted or
+        # written here. Locked-caused infeasibility carries a structured
+        # SCHEDULING_INFEASIBLE payload identifying the blocking locks.
+        # Phase 6F: specialization infeasibility carries its stable code
+        # (SPECIALIZATION_SYNC/CAPACITY/OVERLAP/...) for administrators.
+        # Phase 6T: UNKNOWN (solver timeout/inconclusive) is never reported
+        # as infeasible — it returns SCHEDULING_FAILED with timeout details.
+        # MODEL_INVALID (solver rejected the model) is a sanitized 500.
+        if status == "MODEL_INVALID":
+            raise ApiError(error_contract.INTERNAL_ERROR_MESSAGE, 500,
+                           code=error_contract.INTERNAL_ERROR,
+                           details={"reason": "scheduling model rejected"})
+        if status == "UNKNOWN":
+            reason = message or "time limit reached"
+            raise ApiError(f"Scheduling did not complete: {message}", 422,
+                           code=error_contract.SCHEDULING_FAILED,
+                           details={"reason": reason,
+                                    "status": "UNKNOWN",
+                                    "timeout": True},
+                           failures=[{"code": error_contract.SCHEDULING_FAILED,
+                                      "message": reason,
+                                      "details": {"status": "UNKNOWN"}}])
+        msg = message or ""
+        for _code in ("SPECIALIZATION_SYNC", "SPECIALIZATION_CAPACITY",
+                      "SPECIALIZATION_OVERLAP", "SPECIALIZATION_ENROLLMENT",
+                      "SPECIALIZATION_MEMBERSHIP"):
+            if _code in msg:
+                raise ApiError(
+                    f"Scheduling failed: {msg}", 422, code=_code,
+                    details={"reason": msg},
+                    failures=[{"code": _code, "message": msg,
+                               "details": {}}])
+        if locked_ids and status == "INFEASIBLE":
+            raise ApiError(
+                f"Scheduling failed: {message}", 422,
+                code="SCHEDULING_INFEASIBLE",
+                details={"locked_block_ids": locked_ids,
+                         "reason": message or "locked placements leave no feasible schedule"},
+                failures=[{"code": "SCHEDULING_INFEASIBLE",
+                           "message": message or "",
+                           "details": {"locked_block_ids": locked_ids}}])
+        raise ApiError(f"Scheduling failed: {message}", 422,
+                         code=error_contract.SCHEDULING_FAILED,
+                         details={"reason": message or "no sessions"})
+
+    # SUCCESS: atomically replace non-locked rows; locked rows stay exactly
+    # where they are (same day/start/length/room/faculty).
+    # Phase 6F: specialization slots are scheduler output (synchronized
+    # pattern persisted per spec); spec classes link via slot_id.
+    run_id = uuid.uuid4().hex[:10]
+    try:
+        db.session.query(ScheduledClass).filter(
+            ScheduledClass.is_locked.is_(False)).delete(synchronize_session=False)
+    except Exception:
+        # Pre-6C database without lock columns: legacy wipe-and-replace.
+        db.session.rollback()
+        ScheduledClass.query.delete()
+    # Separate normal vs specialization placements (spec assignments carry
+    # specialization_id; ScheduledClass stays the source of truth).
+    try:
+        from backend.models import SpecializationSlot
+        _assign_spec = {a.id: getattr(a, "specialization_id", None)
+                        for a in assignments}
+    except Exception:
+        SpecializationSlot = None
+        _assign_spec = {}
+    _spec_slots_cache = {}  # (spec_id, day, start, length) -> slot_id
+    for p in placements:
+        spec_id = _assign_spec.get(p["assignment_id"])
+        slot_id = None
+        if spec_id is not None and SpecializationSlot is not None:
+            key = (spec_id, p["day"], p["start_period"], p["length"])
+            slot_id = _spec_slots_cache.get(key)
+            if slot_id is None:
+                existing = SpecializationSlot.query.filter_by(
+                    specialization_id=spec_id, day=p["day"],
+                    start_period=p["start_period"],
+                    length=p["length"]).first()
+                if existing is None:
+                    row = SpecializationSlot(
+                        specialization_id=spec_id, day=p["day"],
+                        start_period=p["start_period"], length=p["length"])
+                    db.session.add(row)
+                    db.session.flush()
+                    slot_id = row.id
+                else:
+                    slot_id = existing.id
+                _spec_slots_cache[key] = slot_id
+        db.session.add(ScheduledClass(
+            assignment_id=p["assignment_id"], day=p["day"], start_period=p["start_period"],
+            length=p["length"], room_id=p["room_id"], run_id=run_id,
+            slot_id=slot_id))
+    # Prune stale specialization slots no longer referenced by any class
+    # (keeps the synchronized pattern exactly equal to the schedule).
+    try:
+        if SpecializationSlot is not None:
+            live_slot_ids = set(_spec_slots_cache.values())
+            # Keep slots that still back a locked class (locked rows were
+            # preserved above and were not re-emitted in placements).
+            for sc in ScheduledClass.query.filter(
+                    ScheduledClass.slot_id.isnot(None)).all():
+                if sc.slot_id is not None:
+                    live_slot_ids.add(sc.slot_id)
+            if live_slot_ids:
+                SpecializationSlot.query.filter(
+                    ~SpecializationSlot.id.in_(live_slot_ids)).delete(
+                        synchronize_session=False)
+            else:
+                # No spec schedule at all: clear orphan slots only when no
+                # spec classes remain (never touch unscheduled config? slots
+                # ARE schedule output in 6F, so empty schedule clears them).
+                if ScheduledClass.query.filter(
+                        ScheduledClass.slot_id.isnot(None)).count() == 0:
+                    SpecializationSlot.query.delete()
+    except Exception:
+        pass
+    run_record.status = "completed"
+    run_record.finished_at = datetime.now(timezone.utc)
+    db.session.commit()
+    return jsonify({"ok": True,
+                    "message": f"Timetable generated ({status}). {len(placements)} class blocks placed.",
+                    "status": status, "placements": len(placements), "run_id": run_id,
+                    "locked_preserved": len(locked_ids),
+                    "specializations_scheduled": len(_spec_slots_cache)})
+
+
+@timetable_bp.route("/schedule/classes", methods=["GET"])
+@require_role("admin", "coordinator", "viewer")
+def api_schedule_classes():
+    """READ: full scheduled-class list for the interactive editor (6O).
+
+    Returns every ScheduledClass display-ready via _scheduled_class_json
+    (id, assignment, day/start/length, room + names, lock + specialization
+    linkage) plus the config-derived day/period structure. Read-only:
+    SELECTs only, no scheduler invocation, no mutation. Existing
+    timetable-view responses are unchanged; this endpoint only adds the
+    per-class identity the lane-cell payload deliberately omits.
+    """
+    cfg = _get_config()
+    classes = ScheduledClass.query.order_by(ScheduledClass.id).all()
+    return jsonify({"classes": [_scheduled_class_json(sc) for sc in classes],
+                    "days": cfg.day_list() if cfg else [],
+                    "periods": cfg.period_list() if cfg else [],
+                    "break_after": cfg.break_after_periods if cfg else None,
+                    "has_schedule": len(classes) > 0})
+
+
+def _scheduled_class_json(sc):
+    """Serialize one ScheduledClass with assignment context for the move API.
+
+    ScheduledClass stays the source of truth; section/faculty/room views
+    derive from it, so a successful move propagates immediately.
+    """
+    a = sc.assignment
+    subj = a.subject.name if a and a.subject else "?"
+    fac = a.faculty.name if a and a.faculty else "?"
+    room = sc.room.name if sc.room else "?"
+    section = lab_group = specialization = None
+    section_id = lab_group_id = specialization_id = None
+    if a is not None:
+        if getattr(a, "specialization_id", None) is not None:
+            specialization_id = a.specialization_id
+            specialization = a.specialization.name \
+                if getattr(a, "specialization", None) else \
+                f"specialization:{specialization_id}"
+        elif a.session_type == "practical" and a.lab_group is not None:
+            lab_group_id = a.lab_group_id
+            lab_group = a.lab_group.name
+        elif a.section is not None:
+            section_id = a.section_id
+            section = a.section.name
+    return {"id": sc.id, "assignment_id": sc.assignment_id,
+            "day": sc.day, "start_period": sc.start_period,
+            "length": sc.length, "room_id": sc.room_id, "room": room,
+            "subject": subj, "subject_id": a.subject_id if a else None,
+            "faculty": fac, "faculty_id": a.faculty_id if a else None,
+            "session_type": a.session_type if a else None,
+            "section_id": section_id, "section": section,
+            "lab_group_id": lab_group_id, "lab_group": lab_group,
+            "specialization_id": specialization_id,
+            "specialization": specialization,
+            "run_id": sc.run_id, "is_locked": bool(sc.is_locked),
+            "slot_id": sc.slot_id, "locked_block_id": sc.locked_block_id,
+            "version": getattr(sc, "version", 1),
+            "updated_by": str(sc.updated_by) if getattr(sc, "updated_by", None) else None}
+
+
+def _manual_edit_api_error(exc):
+    """Map ManualEditError onto the structured ApiError envelope."""
+    payload = exc.to_payload()
+    # 404 is reserved for a missing scheduled class; every failed
+    # placement validation (unknown room included) is a 422.
+    status = 404 if (payload["code"] == "MANUAL_EDIT_INVALID"
+                     and "Scheduled class" in payload["error"]
+                     and "does not exist" in payload["error"]) else 422
+    primary = exc.failures[0] if exc.failures else None
+    field_errors = None
+    if primary and primary.code in ("UNKNOWN_DAY", "PERIOD_OUT_OF_RANGE",
+                                    "BLOCK_GEOMETRY", "BREAK_SPAN",
+                                    "UNKNOWN_ROOM"):
+        field_errors = {"placement": primary.message}
+    raise ApiError(payload["error"], status, field_errors,
+                   code=payload["code"], details=payload["details"],
+                   failures=payload["failures"])
+
+
+def _move_failures_api_error(failures):
+    """Structured ApiError for a dry-run validation failure list."""
+    primary = failures[0]
+    field_errors = None
+    if primary.code in ("UNKNOWN_DAY", "PERIOD_OUT_OF_RANGE",
+                        "BLOCK_GEOMETRY", "BREAK_SPAN", "UNKNOWN_ROOM"):
+        field_errors = {"placement": primary.message}
+    raise ApiError(primary.message, 422, field_errors,
+                   code=primary.code, details=primary.details,
+                   failures=[{"code": f.code, "message": f.message,
+                              "details": f.details} for f in failures])
+
+
+@timetable_bp.route("/schedule/classes/<int:cid>/validate-move", methods=["POST"])
+@require_role("admin", "coordinator")
+def api_validate_move(cid):
+    """DRY-RUN: check whether a manual move would be valid (no mutation).
+
+    Payload: {day, start_period, room_id} — only these three fields are
+    read; anything else in the body is ignored. Lets the future drag/drop
+    editor ask "can this class be moved here?" using exactly the same
+    validation as the move itself.
+    """
+    from backend import manual_edits as me_svc
+    data = _data()
+    day = _require_str(data, "day")
+    start_period = _required_int(data, "start_period")
+    room_id = _required_int(data, "room_id")
+    try:
+        result = me_svc.validate_move_candidate(
+            db, cid, day=day, start_period=start_period, room_id=room_id)
+    except me_svc.ManualEditError as exc:
+        _manual_edit_api_error(exc)
+    if not result.ok:
+        _move_failures_api_error(result.failures)
+    if result.noop:
+        return jsonify({"ok": True, "noop": True,
+                        "message": "Class is already at the requested "
+                                   "placement; nothing to change.",
+                        "candidate": result.candidate,
+                        "current": result.current})
+    return jsonify({"ok": True, "noop": False,
+                    "message": "Move is valid.",
+                    "candidate": result.candidate,
+                    "current": result.current})
+
+
+@timetable_bp.route("/schedule/classes/<int:cid>/move", methods=["POST"])
+@require_role("admin", "coordinator")
+def api_move_class(cid):
+    """MOVE: atomically relocate one scheduled class (day/start/room).
+
+    Only day, start_period, and room_id are accepted; assignment, length,
+    run_id, lock, and slot linkage are preserved and cannot be changed
+    through this endpoint. On failure nothing is modified (atomic).
+    """
+    from backend import manual_edits as me_svc
+    data = _data()
+    day = _require_str(data, "day")
+    start_period = _required_int(data, "start_period")
+    room_id = _required_int(data, "room_id")
+    updated_by = getattr(getattr(g, "current_user", None), "id", None)
+    try:
+        sc, result = me_svc.move_scheduled_class(
+            db, cid, day=day, start_period=start_period, room_id=room_id,
+            expected_version=data.get("version"),
+            updated_by=updated_by)
+    except me_svc.ManualEditError as exc:
+        _manual_edit_api_error(exc)
+    if result.noop:
+        return jsonify({"ok": True, "noop": True,
+                        "message": "Class is already at the requested "
+                                   "placement; nothing changed.",
+                        "scheduled_class": _scheduled_class_json(sc)})
+    return jsonify({"ok": True, "noop": False,
+                    "message": f"Scheduled class {sc.id} moved to {sc.day} "
+                               f"period {sc.start_period} (room {sc.room_id}).",
+                    "scheduled_class": _scheduled_class_json(sc)})
+

@@ -10,12 +10,12 @@ export const buttonVariants = cva(
   {
     variants: {
       variant: {
-        default: "bg-primary text-primary-foreground font-semibold hover:bg-brass-dark",
+        default: "bg-[#0F172A] text-white font-medium hover:bg-[#1E293B]",
         destructive: "bg-destructive text-destructive-foreground hover:bg-destructive/90",
-        outline: "border border-input bg-background hover:bg-accent hover:text-accent-foreground",
-        secondary: "bg-secondary text-secondary-foreground hover:bg-secondary/80",
-        ghost: "hover:bg-accent hover:text-accent-foreground",
-        link: "text-steel underline-offset-4 hover:underline",
+        outline: "border border-slate-300 bg-white text-slate-900 hover:bg-slate-50",
+        secondary: "bg-slate-100 text-slate-900 hover:bg-slate-200/70",
+        ghost: "text-slate-700 hover:bg-slate-100 hover:text-slate-900",
+        link: "text-[#0F172A] underline underline-offset-4 hover:text-slate-700",
       },
       size: {
         default: "h-9 px-4 py-2",

@@ -9,6 +9,7 @@ import {
   LogOut,
   Pencil,
   School,
+  ShieldCheck,
   SlidersHorizontal,
   Upload,
   UserCheck,
@@ -25,7 +26,7 @@ export const NAV_GROUPS = [
   {
     label: "Setup",
     items: [
-      { to: "/config", label: "Config", icon: SlidersHorizontal },
+      { to: "/config", label: "Config", icon: SlidersHorizontal, adminOnly: true },
       { to: "/rooms", label: "Rooms", icon: DoorOpen },
     ],
   },
@@ -34,6 +35,7 @@ export const NAV_GROUPS = [
     items: [
       { to: "/faculty", label: "Faculty", icon: Users },
       { to: "/programs", label: "Programs", icon: School },
+      { to: "/staff", label: "Staff", icon: ShieldCheck, adminOnly: true },
     ],
   },
   {
@@ -47,7 +49,7 @@ export const NAV_GROUPS = [
   },
   {
     label: "Data",
-    items: [{ to: "/import", label: "Import CSV", icon: Upload }],
+    items: [{ to: "/import", label: "Import CSV", icon: Upload, adminOnly: true }],
   },
   {
     label: "Timetable",

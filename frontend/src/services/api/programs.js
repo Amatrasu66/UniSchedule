@@ -1,18 +1,29 @@
 import { api } from "./client.js";
 
 /**
- * GET /api/programs → { programs: [{ id, name, department }] } (live shape).
+ * @typedef {Object} Program
+ * @property {number} id
+ * @property {string} name
+ * @property {string|null} department
  */
+
+/** @returns {Promise<Program[]>} */
 export function getPrograms() {
   return api.get("/api/programs").then((payload) => payload.programs ?? []);
 }
 
-/** POST /api/programs → 201 { ok, message, program }. */
+/**
+ * @param {{name: string, department?: string}} payload
+ * @returns {Promise<{ok: boolean, message: string, program: Program}>}
+ */
 export function createProgram(payload) {
   return api.post("/api/programs", payload);
 }
 
-/** POST /api/programs/<pid>/delete → 200 { ok, message }. 404 when missing. */
+/**
+ * @param {number} id
+ * @returns {Promise<{ok: boolean, message: string}>}
+ */
 export function deleteProgram(id) {
   return api.post(`/api/programs/${id}/delete`);
 }

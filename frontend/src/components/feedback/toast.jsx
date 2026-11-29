@@ -12,17 +12,17 @@ const ICONS = {
 };
 
 const STYLES = {
-  success: "border-sage/40 bg-sage-tint text-ink",
-  error: "border-signal/40 bg-signal-tint text-ink",
-  warning: "border-brass/50 bg-brass/10 text-ink",
-  info: "border-steel/40 bg-steel-tint text-ink",
+  success: "border-emerald-200 bg-emerald-50 text-slate-900",
+  error: "border-red-200 bg-red-50 text-slate-900",
+  warning: "border-amber-200 bg-amber-50 text-slate-900",
+  info: "border-slate-200 bg-white text-slate-900",
 };
 
 const ICON_STYLES = {
-  success: "text-sage",
-  error: "text-signal",
-  warning: "text-brass-dark",
-  info: "text-steel",
+  success: "text-emerald-700",
+  error: "text-red-700",
+  warning: "text-amber-700",
+  info: "text-slate-600",
 };
 
 let toastId = 0;

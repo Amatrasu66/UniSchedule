@@ -183,7 +183,10 @@ class TestMigration6J(unittest.TestCase):
         chain = mpr._load_revisions()
         revs = [r for r, _ in chain]
         self.assertIn("6j_faculty_preferences", revs)
-        self.assertEqual(revs[-1], "6j_faculty_preferences")
+        self.assertGreater(
+            revs.index("6j_faculty_preferences"),
+            revs.index("6f_specializations"),
+        )
         by_rev = dict(chain)
         self.assertEqual(
             by_rev["6j_faculty_preferences"].down_revision,

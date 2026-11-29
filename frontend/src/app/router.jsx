@@ -3,6 +3,10 @@ import { createBrowserRouter } from "react-router";
 import { RequireAuth } from "./auth.jsx";
 import { AppShell } from "@/components/layout/app-shell.jsx";
 import { LoginPage } from "@/pages/Login/LoginPage.jsx";
+import { SignUpPage } from "@/pages/Auth/SignUpPage.jsx";
+import { ForgotPasswordPage } from "@/pages/Auth/ForgotPasswordPage.jsx";
+import { ResetPasswordPage } from "@/pages/Auth/ResetPasswordPage.jsx";
+import { StaffPage } from "@/pages/Staff/StaffPage.jsx";
 import { DashboardPage } from "@/pages/Dashboard/DashboardPage.jsx";
 import { ConfigPage } from "@/pages/Config/ConfigPage.jsx";
 import { RoomsPage } from "@/pages/Rooms/RoomsPage.jsx";
@@ -27,6 +31,9 @@ import { NotFoundPage } from "@/pages/NotFoundPage.jsx";
  */
 export const router = createBrowserRouter([
   { path: "/login", element: <LoginPage /> },
+  { path: "/signup", element: <SignUpPage /> },
+  { path: "/forgot-password", element: <ForgotPasswordPage /> },
+  { path: "/reset-password", element: <ResetPasswordPage /> },
   {
     element: (
       <RequireAuth>
@@ -55,6 +62,7 @@ export const router = createBrowserRouter([
       { path: "timetable/locked-blocks", element: <LockedBlocksPage /> },
       { path: "timetable/:view/:id", element: <TimetableViewPage /> },
       { path: "account/change-password", element: <ChangePasswordPage /> },
+      { path: "staff", element: <StaffPage /> },
       { path: "*", element: <NotFoundPage /> },
     ],
   },

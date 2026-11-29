@@ -1,17 +1,27 @@
 import { api } from "./client.js";
 
 /**
- * GET /api/config → { id, session_name, max_section_size, max_lab_group_size,
- * working_days, periods, break_after_periods, max_consecutive_teaching,
- * days[], periods_list[] } (live shape).
+ * @typedef {Object} SystemConfig
+ * @property {number} id
+ * @property {string} session_name
+ * @property {number} max_section_size
+ * @property {number} max_lab_group_size
+ * @property {string} working_days
+ * @property {string} periods
+ * @property {number} break_after_periods
+ * @property {number} max_consecutive_teaching
+ * @property {string[]} days
+ * @property {string[]} periods_list
  */
+
+/** @returns {Promise<SystemConfig>} */
 export function getConfig() {
   return api.get("/api/config");
 }
 
 /**
- * POST /api/config → 200 { ok, message, config }.
- * Same fields as the Jinja config form; blank break_after_periods means 0.
+ * @param {Partial<SystemConfig>} payload
+ * @returns {Promise<{ok: boolean, message: string, config: SystemConfig}>}
  */
 export function saveConfig(payload) {
   return api.post("/api/config", payload);

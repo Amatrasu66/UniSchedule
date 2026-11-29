@@ -29,12 +29,13 @@ DOWNGRADE_DDL = [
 
 
 def upgrade(conn):
-    from backend.migrations.versions._helpers import ensure_column
+    from backend.migrations.versions._helpers import ensure_column, exec_sql
     ensure_column(conn, "teaching_assignment", "specialization_id",
                   UPGRADE_DDL[0])
-    conn.execute(UPGRADE_DDL[1])
+    exec_sql(conn, UPGRADE_DDL[1])
 
 
 def downgrade(conn):
+    from backend.migrations.versions._helpers import exec_sql
     for stmt in DOWNGRADE_DDL:
-        conn.execute(stmt)
+        exec_sql(conn, stmt)

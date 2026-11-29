@@ -1,64 +1,65 @@
 @import "tailwindcss";
 @import "tw-animate-css";
-/*
- ---break---
- */
+
 @custom-variant dark (&:is(.dark *));
 
 /*
- * UniSchedule design tokens.
- * Carries over the existing application's visual language (ink / brass /
- * steel / sage / signal) into shadcn-compatible CSS variables + Tailwind v4
- * theme mappings. Light theme only, matching the current product.
+ * UniSchedule light-mode editorial design tokens.
+ * Unified with AuthLayout / LoginPage: pure white (#FFFFFF) surfaces,
+ * cool off-white (#F8FAFC) canvas & sidebar, hairline slate (#E2E8F0 / #CBD5E1)
+ * borders, midnight navy (#0F172A) primary ink & CTAs, Source Serif 4 display
+ * headings, and Inter UI typography.
  */
 :root {
   --radius: 0.5rem;
 
-  /* shadcn surface tokens */
-  --background: #f3f5f8;
-  --foreground: #16233f;
+  /* shadcn surface & ink tokens */
+  --background: #f8fafc;
+  --foreground: #0f172a;
   --card: #ffffff;
-  --card-foreground: #16233f;
+  --card-foreground: #0f172a;
   --popover: #ffffff;
-  --popover-foreground: #16233f;
-  --primary: #b8873a;
-  --primary-foreground: #241a0c;
-  --secondary: #e9edf3;
-  --secondary-foreground: #16233f;
-  --muted: #e9edf3;
-  --muted-foreground: #4a5876;
-  --accent: #e7eef5;
-  --accent-foreground: #16233f;
-  --destructive: #a6423a;
+  --popover-foreground: #0f172a;
+  --primary: #0f172a;
+  --primary-foreground: #ffffff;
+  --secondary: #f1f5f9;
+  --secondary-foreground: #0f172a;
+  --muted: #f1f5f9;
+  --muted-foreground: #475569;
+  --accent: #f1f5f9;
+  --accent-foreground: #0f172a;
+  --destructive: #b91c1c;
   --destructive-foreground: #ffffff;
-  --border: #dfe4ed;
-  --input: #dfe4ed;
-  --ring: #b8873a;
+  --border: #e2e8f0;
+  --input: #cbd5e1;
+  --ring: #0f172a;
 
   /* UniSchedule domain tokens */
-  --ink: #16233f;
-  --ink-soft: #4a5876;
-  --paper: #f3f5f8;
+  --ink: #0f172a;
+  --ink-soft: #475569;
+  --paper: #f8fafc;
   --panel: #ffffff;
-  --line: #dfe4ed;
-  --brass: #b8873a;
-  --brass-dark: #96692a;
-  --steel: #3e6b96;
-  --steel-tint: #e7eef5;
-  --sage: #4b7b62;
-  --sage-tint: #e7f1ec;
-  --signal: #a6423a;
-  --signal-tint: #f7e9e7;
-  --free: #e7f1ec;
-  --free-ink: #2e5b44;
-  --sidebar: #111a2e;
-  --sidebar-foreground: #c9d2e5;
-  --sidebar-primary: #b8873a;
-  --sidebar-primary-foreground: #241a0c;
-  --sidebar-accent: rgba(255, 255, 255, 0.08);
-  --sidebar-accent-foreground: #ffffff;
-  --sidebar-border: rgba(255, 255, 255, 0.1);
-  --sidebar-ring: #b8873a;
+  --line: #e2e8f0;
+  --brass: #0f172a;
+  --brass-dark: #1e293b;
+  --steel: #335c81;
+  --steel-tint: #eef4fa;
+  --sage: #3d6b52;
+  --sage-tint: #eef6f1;
+  --signal: #b91c1c;
+  --signal-tint: #fef2f2;
+  --free: #eef6f1;
+  --free-ink: #264d38;
+
+  /* Light-mode sidebar tokens */
+  --sidebar: #f8fafc;
+  --sidebar-foreground: #475569;
+  --sidebar-primary: #0f172a;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #f1f5f9;
+  --sidebar-accent-foreground: #0f172a;
+  --sidebar-border: #e2e8f0;
+  --sidebar-ring: #0f172a;
 }
 
 @theme inline {
@@ -82,7 +83,6 @@
   --color-input: var(--input);
   --color-ring: var(--ring);
 
-  /* domain colors as utilities: bg-steel, text-sage, … */
   --color-ink: var(--ink);
   --color-ink-soft: var(--ink-soft);
   --color-paper: var(--paper);
@@ -105,6 +105,7 @@
   --radius-lg: var(--radius);
   --radius-md: calc(var(--radius) - 2px);
   --radius-sm: calc(var(--radius) - 4px);
+
   --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -132,26 +133,25 @@
   h2,
   h3 {
     font-family: var(--font-display);
-    letter-spacing: -0.01em;
+    letter-spacing: -0.015em;
+    color: var(--foreground);
   }
 }
 
 /*
- * Timetable cell semantics (theory = steel, practical/lab = sage).
- * Layout (grid/colspan/lanes) ships with the future timetable components;
- * only the color semantics live here so every timetable surface agrees.
+ * Timetable cell semantics (theory = muted steel, practical/lab = muted sage).
  */
 @layer components {
   .cell-theory {
     background-color: var(--steel-tint);
     border-left: 3px solid var(--steel);
-    border-radius: 5px;
+    border-radius: 6px;
   }
 
   .cell-practical {
     background-color: var(--sage-tint);
     border-left: 3px solid var(--sage);
-    border-radius: 5px;
+    border-radius: 6px;
   }
 
   .free-cell {
@@ -165,7 +165,6 @@
     color: var(--signal);
   }
 
-  /* Hide scrollbars cleanly while preserving scroll capability */
   .no-scrollbar::-webkit-scrollbar {
     display: none;
   }
@@ -173,17 +172,4 @@
     -ms-overflow-style: none;
     scrollbar-width: none;
   }
-}
-/*
- ---break---
- */
-.dark {
-  --sidebar: hsl(240 5.9% 10%);
-  --sidebar-foreground: hsl(240 4.8% 95.9%);
-  --sidebar-primary: hsl(224.3 76.3% 48%);
-  --sidebar-primary-foreground: hsl(0 0% 100%);
-  --sidebar-accent: hsl(240 3.7% 15.9%);
-  --sidebar-accent-foreground: hsl(240 4.8% 95.9%);
-  --sidebar-border: hsl(240 3.7% 15.9%);
-  --sidebar-ring: hsl(217.2 91.2% 59.8%);
 }

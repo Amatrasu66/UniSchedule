@@ -1,4 +1,3 @@
-import * as React from "react";
 import { Drawer as DrawerPrimitive } from "vaul";
 import { X } from "lucide-react";
 
@@ -73,15 +72,15 @@ function DrawerContent({ className, children, direction = "right", ...props }) {
       <DrawerPrimitive.Content
         data-slot="drawer-content"
         className={cn(
-          "fixed z-50 flex flex-col bg-card text-card-foreground shadow-2xl transition-transform duration-300 ease-out focus:outline-none",
+          "fixed z-50 flex flex-col bg-white text-slate-900 shadow-sm transition-transform duration-300 ease-out focus:outline-none",
           direction === "right" &&
-            "inset-y-0 right-0 h-full w-full max-w-lg rounded-l-3xl border-l border-border",
+            "inset-y-0 right-0 h-full w-full max-w-lg rounded-l-xl border-l border-slate-200",
           direction === "left" &&
-            "inset-y-0 left-0 h-full w-full max-w-lg rounded-r-3xl border-r border-border",
+            "inset-y-0 left-0 h-full w-full max-w-lg rounded-r-xl border-r border-slate-200",
           direction === "bottom" &&
-            "inset-x-0 bottom-0 mt-24 h-auto max-h-[85vh] rounded-t-3xl border-t border-border",
+            "inset-x-0 bottom-0 mt-24 h-auto max-h-[85vh] rounded-t-xl border-t border-slate-200",
           direction === "top" &&
-            "inset-x-0 top-0 mb-24 h-auto max-h-[85vh] rounded-b-3xl border-b border-border",
+            "inset-x-0 top-0 mb-24 h-auto max-h-[85vh] rounded-b-xl border-b border-slate-200",
           className
         )}
         {...props}

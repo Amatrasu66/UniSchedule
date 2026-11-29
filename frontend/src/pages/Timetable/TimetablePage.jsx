@@ -36,6 +36,7 @@ import {
   SelectValue,
 } from "@/components/ui/select.jsx";
 import { useApi } from "@/hooks/use-api.js";
+import { useAuth } from "@/hooks/use-auth.js";
 import { useMutation } from "@/hooks/use-mutation.js";
 import { useToast } from "@/hooks/use-toast.js";
 import { getFailures, safeMessage } from "@/lib/failures.js";
@@ -65,6 +66,7 @@ function hasScheduledClasses(dayRows) {
  */
 function GeneratePanel({ onGenerated }) {
   const toast = useToast();
+  const { isAdmin } = useAuth();
   const { execute, isSubmitting } = useMutation(runScheduler);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [result, setResult] = useState(null);
@@ -97,7 +99,12 @@ function GeneratePanel({ onGenerated }) {
       title="Generate the timetable"
       description="Runs the scheduler against everything currently entered. Usually takes a few seconds to under a minute."
       actions={
-        <Button onClick={() => setConfirmOpen(true)} disabled={isSubmitting} size="lg">
+        <Button
+          onClick={() => setConfirmOpen(true)}
+          disabled={isSubmitting || !isAdmin}
+          title={!isAdmin ? "Admin role required to generate timetable" : undefined}
+          size="lg"
+        >
           {isSubmitting ? (
             <>
               <LoaderCircle className="animate-spin" aria-hidden="true" />
@@ -207,7 +214,7 @@ export function TimetablePage() {
             to="/timetable/editor"
             className="flex items-center gap-3 rounded-lg border border-line bg-panel p-4 outline-none transition-colors hover:border-steel focus-visible:ring-2 focus-visible:ring-ring"
           >
-            <Pencil className="size-6 shrink-0 text-brass-dark" aria-hidden="true" />
+            <Pencil className="size-6 shrink-0 text-[#0F172A]" aria-hidden="true" />
             <span>
               <span className="block text-sm font-semibold text-ink">Edit the timetable</span>
               <span className="block text-sm text-muted-foreground">

@@ -5,7 +5,7 @@ function Card({ className, ...props }) {
   return (
     <div
       data-slot="card"
-      className={cn("flex flex-col gap-6 rounded-lg border bg-card py-6 text-card-foreground shadow-xs", className)}
+      className={cn("flex flex-col gap-6 rounded-lg border border-slate-200 bg-white py-6 text-slate-900", className)}
       {...props}
     />
   );

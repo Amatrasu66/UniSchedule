@@ -538,7 +538,8 @@ def _verify_post_flush(db, assignment_id, new_faculty_id):
 
 
 # ------------------------------------------------------- mutation
-def reassign_faculty(db, assignment_id, new_faculty_id):
+def reassign_faculty(db, assignment_id, new_faculty_id,
+                     expected_version=None, updated_by=None):
     """Atomically reassign one teaching assignment to another faculty.
 
     Validates first (no writes), then sets faculty_id, flushes,
@@ -546,7 +547,11 @@ def reassign_faculty(db, assignment_id, new_faculty_id):
     failure rolls back leaving the database byte-identical.
     Returns (TeachingAssignment, ReassignmentValidationResult).
     """
+    from backend.helpers import StaleVersionError, bump_version_and_audit, verify_expected_version
     from backend.models import TeachingAssignment
+    existing = TeachingAssignment.query.get(assignment_id)
+    if existing is not None:
+        verify_expected_version(existing, expected_version, "teaching assignment")
     result = validate_reassignment(db, assignment_id, new_faculty_id)
     if not result.ok:
         raise FacultyReassignmentError(
@@ -557,7 +562,9 @@ def reassign_faculty(db, assignment_id, new_faculty_id):
         return assignment, result
     try:
         assignment = TeachingAssignment.query.get(result.assignment_id)
+        verify_expected_version(assignment, expected_version, "teaching assignment")
         assignment.faculty_id = result.new_faculty_id
+        bump_version_and_audit(assignment, updated_by)
         db.session.flush()
         # Post-flush verification against rebuilt state (still uncommitted:
         # a failure here rolls back to the original faculty).
@@ -574,6 +581,9 @@ def reassign_faculty(db, assignment_id, new_faculty_id):
         db.session.commit()
         db.session.refresh(assignment)
         return assignment, result
+    except StaleVersionError:
+        db.session.rollback()
+        raise
     except FacultyReassignmentError:
         db.session.rollback()
         raise

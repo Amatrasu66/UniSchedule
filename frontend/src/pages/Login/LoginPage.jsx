@@ -1,6 +1,9 @@
 import { useState } from "react";
-import { Navigate, useNavigate, useSearchParams } from "react-router";
-import { CalendarRange, LoaderCircle } from "lucide-react";
+import { Link, Navigate, useNavigate, useSearchParams } from "react-router";
+import { LoaderCircle } from "lucide-react";
+
+import { AuthLayout } from "@/components/auth/AuthLayout.jsx";
+import { PasswordInput } from "@/components/auth/PasswordInput.jsx";
 import { useAuth } from "@/hooks/use-auth.js";
 
 function safeNextPath(raw) {
@@ -9,12 +12,12 @@ function safeNextPath(raw) {
 }
 
 export function LoginPage() {
-  const { status, login } = useAuth();
+  const { status, login, authError } = useAuth();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const next = safeNextPath(searchParams.get("next") || "/");
 
-  const [username, setUsername] = useState("");
+  const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -23,13 +26,16 @@ export function LoginPage() {
     return <Navigate to={next} replace />;
   }
 
-  const handleSignIn = async (e) => {
+  const displayError = error || authError;
+  const loadingAuth = status === "loading";
+
+  async function handleSignIn(e) {
     if (e) e.preventDefault();
     if (isSubmitting) return;
 
-    const trimmed = username.trim();
+    const trimmed = email.trim();
     if (!trimmed || !password) {
-      setError("Please enter both email/username and password.");
+      setError("Please enter both email and password.");
       return;
     }
 
@@ -42,87 +48,98 @@ export function LoginPage() {
       const target = safeNextPath(data?.redirect || next);
       navigate(target, { replace: true });
     } catch (err) {
-      setError(err?.message || "Incorrect username or password.");
+      setError(err?.message || "Incorrect email or password.");
       setPassword("");
     } finally {
       setIsSubmitting(false);
     }
-  };
-
-  const loadingAuth = status === "loading";
+  }
 
   return (
-    <div className="min-h-screen min-h-svh flex flex-col items-center justify-center bg-[#f3f5f8] relative overflow-hidden w-full p-4 font-sans selection:bg-brass/20 selection:text-ink">
-      {/* Centered card */}
-      <div className="relative z-10 w-full max-w-sm rounded-3xl bg-white shadow-[0_12px_40px_rgba(22,35,63,0.08)] border border-[#dfe4ed] p-8 flex flex-col items-center">
-        {/* App branding header */}
-        <div className="flex flex-col items-center text-center mb-6">
-          <div className="flex size-12 shrink-0 items-center justify-center rounded-2xl bg-brass/15 text-brass border border-brass/25 shadow-xs mb-3">
-            <CalendarRange className="size-6 text-brass" aria-hidden="true" />
-          </div>
-          <h1 className="font-display text-2xl font-bold text-ink tracking-tight leading-tight">
-            UniSchedule
-          </h1>
-          <p className="mt-1 text-xs text-ink-soft">
-            University scheduling
-          </p>
+    <AuthLayout>
+      <div className="mb-7">
+        <h1 className="text-2xl font-semibold tracking-tight text-slate-900">Sign in</h1>
+        <p className="mt-1.5 text-sm text-slate-600">
+          New to UniSchedule?{" "}
+          <Link
+            to="/signup"
+            className="font-medium text-[#14213D] underline underline-offset-4 hover:text-slate-900"
+          >
+            Create an account
+          </Link>
+        </p>
+      </div>
+
+      <form onSubmit={handleSignIn} className="space-y-4" noValidate>
+        <div>
+          <label htmlFor="auth-email" className="block text-sm font-medium text-slate-800 mb-1.5">
+            Email
+          </label>
+          <input
+            id="auth-email"
+            type="email"
+            autoComplete="email"
+            autoFocus
+            placeholder="you@institution.edu"
+            value={email}
+            disabled={isSubmitting || loadingAuth}
+            onChange={(e) => {
+              setEmail(e.target.value);
+              if (error) setError("");
+            }}
+            className="w-full h-11 rounded-lg border border-slate-300 bg-white px-3.5 text-sm text-slate-900 placeholder:text-slate-400 transition focus:outline-none focus:ring-2 focus:ring-[#14213D]/20 focus:border-[#14213D] disabled:cursor-not-allowed disabled:bg-slate-50"
+          />
         </div>
 
-        {/* Form */}
-        <form onSubmit={handleSignIn} className="flex flex-col w-full gap-4">
-          <div className="w-full flex flex-col gap-3">
-            <input
-              id="auth-username"
-              placeholder="Email or username"
-              type="text"
-              autoComplete="username"
-              autoFocus
-              value={username}
-              disabled={isSubmitting || loadingAuth}
-              className="w-full px-5 py-3.5 rounded-xl bg-[#f8fafc] text-ink placeholder:text-[#8a96b5] text-sm border border-[#dfe4ed] focus:outline-none focus:ring-2 focus:ring-brass/40 focus:border-brass transition"
-              onChange={(e) => {
-                setUsername(e.target.value);
-                if (error) setError("");
-              }}
-            />
-            <input
-              id="auth-password"
-              placeholder="Password"
-              type="password"
-              autoComplete="current-password"
-              value={password}
-              disabled={isSubmitting || loadingAuth}
-              className="w-full px-5 py-3.5 rounded-xl bg-[#f8fafc] text-ink placeholder:text-[#8a96b5] text-sm border border-[#dfe4ed] focus:outline-none focus:ring-2 focus:ring-brass/40 focus:border-brass transition"
-              onChange={(e) => {
-                setPassword(e.target.value);
-                if (error) setError("");
-              }}
-            />
-            {error && (
-              <div className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-xl px-4 py-2.5 text-left">
-                {error}
-              </div>
-            )}
-          </div>
-
-          <button
-            type="submit"
+        <div>
+          <label htmlFor="auth-password" className="block text-sm font-medium text-slate-800 mb-1.5">
+            Password
+          </label>
+          <PasswordInput
+            id="auth-password"
+            autoComplete="current-password"
+            placeholder="Enter your password"
+            value={password}
             disabled={isSubmitting || loadingAuth}
-            className="w-full mt-1 bg-[#16233f] hover:bg-[#22355e] text-white font-medium px-5 py-3.5 rounded-full shadow-md active:scale-[0.99] transition text-sm flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+            onChange={(e) => {
+              setPassword(e.target.value);
+              if (error) setError("");
+            }}
+          />
+          <div className="mt-2">
+            <Link
+              to="/forgot-password"
+              className="text-xs font-medium text-slate-600 hover:text-slate-900 underline underline-offset-4"
+            >
+              Forgot password?
+            </Link>
+          </div>
+        </div>
+
+        {displayError ? (
+          <div
+            role="alert"
+            className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-700"
           >
-            {isSubmitting ? (
-              <>
-                <LoaderCircle className="w-4 h-4 animate-spin" aria-hidden="true" />
-                Signing in…
-              </>
-            ) : (
-              "Sign in"
-            )}
-          </button>
-        </form>
-      </div>
-    </div>
+            {displayError}
+          </div>
+        ) : null}
+
+        <button
+          type="submit"
+          disabled={isSubmitting || loadingAuth}
+          className="w-full h-11 mt-1 rounded-lg bg-[#0F172A] hover:bg-[#1E293B] text-white text-sm font-medium transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+        >
+          {isSubmitting ? (
+            <>
+              <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
+              Signing in…
+            </>
+          ) : (
+            "Sign in"
+          )}
+        </button>
+      </form>
+    </AuthLayout>
   );
 }
-
-export default LoginPage;

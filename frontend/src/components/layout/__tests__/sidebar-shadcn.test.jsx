@@ -115,22 +115,22 @@ describe("AppShell with official shadcn Sidebar", () => {
 
     const sidebar = container.querySelector('[data-slot="sidebar"]');
     expect(sidebar).not.toBeNull();
+    expect(sidebar.getAttribute("data-state")).toBe("collapsed");
+    expect(sidebar.getAttribute("data-collapsible")).toBe("icon");
+
+    // Click trigger to expand
+    await act(async () => {
+      trigger.click();
+    });
+
     expect(sidebar.getAttribute("data-state")).toBe("expanded");
 
-    // Click trigger to collapse
+    // Click trigger again to collapse
     await act(async () => {
       trigger.click();
     });
 
     expect(sidebar.getAttribute("data-state")).toBe("collapsed");
-    expect(sidebar.getAttribute("data-collapsible")).toBe("icon");
-
-    // Click trigger again to expand
-    await act(async () => {
-      trigger.click();
-    });
-
-    expect(sidebar.getAttribute("data-state")).toBe("expanded");
   });
 
   it("highlights the active route", async () => {

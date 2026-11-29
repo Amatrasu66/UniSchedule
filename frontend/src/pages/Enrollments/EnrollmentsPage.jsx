@@ -7,23 +7,6 @@ import { EmptyState, PageLoading, QueryError } from "@/components/feedback/data-
 import { Badge } from "@/components/ui/badge.jsx";
 import { Button } from "@/components/ui/button.jsx";
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog.jsx";
-import { Input } from "@/components/ui/input.jsx";
-import { Label } from "@/components/ui/label.jsx";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select.jsx";
-import {
   Table,
   TableBody,
   TableCell,
@@ -31,112 +14,19 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table.jsx";
-import { DeleteConfirmDialog, FieldError, MutationFailure } from "@/components/feedback/mutation.jsx";
-import { emitOnSuccess, ENROLLMENTS_DOMAINS, PREFERRED_ROOM_DOMAINS } from "@/lib/propagation.js";
+import { DeleteConfirmDialog } from "@/components/feedback/mutation.jsx";
+import { emitOnSuccess, ENROLLMENTS_DOMAINS } from "@/lib/propagation.js";
 import { useApi } from "@/hooks/use-api.js";
 import { useMutation } from "@/hooks/use-mutation.js";
 import { useToast } from "@/hooks/use-toast.js";
 import {
-  createEnrollment,
   deleteEnrollment,
   getEnrollmentSections,
   getEnrollments,
-  setPreferredTheoryRoom,
 } from "@/services/api/enrollments.js";
 import { getRooms } from "@/services/api/rooms.js";
-
-function AddEnrollmentDialog({ open, onOpenChange, onCreated, programs }) {
-  const toast = useToast();
-  const { execute, isSubmitting, error, fieldErrors } = useMutation(createEnrollment);
-  const [programId, setProgramId] = useState(programs[0]?.id != null ? String(programs[0].id) : "");
-  const [yearLabel, setYearLabel] = useState("");
-  const [totalStudents, setTotalStudents] = useState("");
-
-  async function handleSubmit(event) {
-    event.preventDefault();
-    const result = await execute({
-      program_id: programId,
-      year_label: yearLabel,
-      total_students: totalStudents,
-    });
-    if (result.ok) {
-      toast.success(result.data.message || "Enrollment added.");
-      onOpenChange(false);
-      onCreated();
-      emitOnSuccess(result, ENROLLMENTS_DOMAINS);
-    } else if (result.error) {
-      toast.error(result.error.message || "Could not add enrollment.");
-    }
-  }
-
-  return (
-    <Dialog open={open} onOpenChange={isSubmitting ? undefined : onOpenChange}>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>Add enrollment</DialogTitle>
-          <DialogDescription>
-            Sections and lab groups are auto-generated from the student count.
-          </DialogDescription>
-        </DialogHeader>
-        <form onSubmit={handleSubmit} className="space-y-4">
-          <MutationFailure error={error} />
-          <div>
-            <Label htmlFor="enrollment-program">Program</Label>
-            <Select value={programId} onValueChange={setProgramId} disabled={isSubmitting}>
-              <SelectTrigger id="enrollment-program" className="mt-1.5">
-                <SelectValue placeholder="Select a program" />
-              </SelectTrigger>
-              <SelectContent>
-                {programs.map((program) => (
-                  <SelectItem key={program.id} value={String(program.id)}>
-                    {program.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <FieldError id="enrollment-program-error" message={fieldErrors.program_id} />
-          </div>
-          <div>
-            <Label htmlFor="enrollment-year">Year / Semester label</Label>
-            <Input
-              id="enrollment-year"
-              className="mt-1.5"
-              required
-              value={yearLabel}
-              onChange={(e) => setYearLabel(e.target.value)}
-              placeholder="e.g. 1st Year or Sem II"
-              disabled={isSubmitting}
-              aria-describedby={fieldErrors.year_label ? "enrollment-year-error" : undefined}
-            />
-            <FieldError id="enrollment-year-error" message={fieldErrors.year_label} />
-          </div>
-          <div>
-            <Label htmlFor="enrollment-students">Total students</Label>
-            <Input
-              id="enrollment-students"
-              className="mt-1.5"
-              type="number"
-              required
-              value={totalStudents}
-              onChange={(e) => setTotalStudents(e.target.value)}
-              disabled={isSubmitting}
-              aria-describedby={fieldErrors.total_students ? "enrollment-students-error" : undefined}
-            />
-            <FieldError id="enrollment-students-error" message={fieldErrors.total_students} />
-          </div>
-          <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={isSubmitting}>
-              Cancel
-            </Button>
-            <Button type="submit" disabled={isSubmitting || programs.length === 0}>
-              {isSubmitting ? "Adding…" : "Add Enrollment"}
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
-  );
-}
+import { AddEnrollmentDialog } from "./components/AddEnrollmentDialog.jsx";
+import { PreferredRoomControl } from "./components/PreferredRoomControl.jsx";
 
 export function EnrollmentsPage() {
   const toast = useToast();
@@ -304,101 +194,6 @@ export function EnrollmentsPage() {
         error={deletion.error}
       />
     </Page>
-  );
-}
-
-function roomLabel(room) {
-  const kind = room.room_type === "lab" ? "Lab" : "Classroom";
-  return `${room.name} — ${kind} — ${room.capacity} seats`;
-}
-
-/**
- * Per-section preferred theory room editor. Inline select + save using
- * the shared mutation/toast/feedback patterns; the parent refetches
- * authoritative section data via onSaved. Never touches the timetable:
- * the preference only affects future generations.
- */
-function PreferredRoomControl({ section, rooms, roomsLoading, roomsUnavailable, onSaved }) {
-  const toast = useToast();
-  const { execute, isSubmitting, error } = useMutation(({ sectionId, roomId }) =>
-    setPreferredTheoryRoom(sectionId, roomId)
-  );
-  const current = section.preferred_theory_room_id ?? null;
-  const [selected, setSelected] = useState(current == null ? "none" : String(current));
-  const [touched, setTouched] = useState(false);
-  const stale =
-    current != null && !(rooms ?? []).some((room) => String(room.id) === String(current));
-  // A stale (dangling) preference displays as "No preferred room" with an
-  // explanatory note above until the user picks a value; it is never
-  // silently replaced.
-  const effectiveValue = !touched && stale ? "none" : selected;
-  const normalized = effectiveValue === "none" ? null : Number(effectiveValue);
-  const unchanged = normalized === current;
-  const disabled = isSubmitting || roomsLoading || roomsUnavailable || (rooms ?? []).length === 0;
-
-  async function handleSubmit(event) {
-    event.preventDefault();
-    const result = await execute({ sectionId: section.id, roomId: normalized });
-    if (result.ok) {
-      toast.success(result.data.message || "Preferred room saved.");
-      const warning = result.data.warning;
-      if (warning) {
-        toast.warning(warning.message || "Room saved with a warning.", {
-          title: "Preferred room",
-        });
-      }
-      onSaved();
-      // Phase 6P: a section preference for future generations only; the
-      // existing generated timetable is intentionally NOT invalidated.
-      emitOnSuccess(result, PREFERRED_ROOM_DOMAINS);
-    } else if (result.error) {
-      toast.error(result.error.message || "Could not save preferred room.");
-    }
-  }
-
-  return (
-    <form onSubmit={handleSubmit} className="mt-4 space-y-3 border-t pt-4">
-      <div>
-        <Label htmlFor={`preferred-room-${section.id}`}>Preferred theory room</Label>
-        {stale ? (
-          <p className="mt-1 text-xs font-medium text-signal" role="alert">
-            Previously set room (ID {current}) is no longer available. Pick a room or
-            save “No preferred room” to clear it.
-          </p>
-        ) : null}
-        <Select
-          value={effectiveValue}
-          onValueChange={(next) => {
-            setSelected(next);
-            setTouched(true);
-          }}
-          disabled={disabled}
-        >
-          <SelectTrigger id={`preferred-room-${section.id}`} className="mt-1.5">
-            <SelectValue placeholder={roomsLoading ? "Loading rooms…" : "Select a room"} />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="none">No preferred room</SelectItem>
-            {(rooms ?? []).map((room) => (
-              <SelectItem key={room.id} value={String(room.id)}>
-                {roomLabel(room)}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      </div>
-      <MutationFailure error={error} />
-      <p className="text-xs text-muted-foreground">
-        Preferred room is a scheduling preference. If it is unavailable or
-        incompatible, the scheduler may use another valid room. Applies to future
-        timetable generations; the current timetable is unchanged.
-      </p>
-      <div>
-        <Button type="submit" size="sm" disabled={disabled || unchanged}>
-          {isSubmitting ? "Saving…" : "Save Preferred Room"}
-        </Button>
-      </div>
-    </form>
   );
 }
 

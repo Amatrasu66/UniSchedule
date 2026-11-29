@@ -3,7 +3,7 @@ Database models for the Timetable Generator.
 Uses SQLAlchemy + SQLite (file-based, zero setup).
 """
 from flask_sqlalchemy import SQLAlchemy
-from datetime import datetime
+from datetime import datetime, timezone
 from werkzeug.security import generate_password_hash, check_password_hash
 
 db = SQLAlchemy()
@@ -132,6 +132,8 @@ class TeachingAssignment(db.Model):
     # headcounts; the scheduler blocks every participating section.
     # Pre-6F rows keep NULL (normal teaching, unchanged behavior).
     specialization_id = db.Column(db.Integer, db.ForeignKey("specialization.id"), nullable=True)
+    version = db.Column(db.Integer, nullable=False, default=1, server_default="1")
+    updated_by = db.Column(db.Uuid(as_uuid=False), nullable=True)
 
     faculty = db.relationship("Faculty")
     subject = db.relationship("Subject")
@@ -185,9 +187,11 @@ class ScheduledClass(db.Model):
     run_id = db.Column(db.String(40))  # groups results from one solver run so we can clear/replace
     # Phase 6C (additive, unused until later phases): lock/slot anchors.
     # is_locked defaults false so every existing row stays logically identical.
-    is_locked = db.Column(db.Boolean, nullable=False, default=False, server_default="0")
+    is_locked = db.Column(db.Boolean, nullable=False, default=False, server_default=db.false())
     slot_id = db.Column(db.Integer, db.ForeignKey("specialization_slot.id"), nullable=True)
     locked_block_id = db.Column(db.Integer, db.ForeignKey("locked_block.id"), nullable=True)
+    version = db.Column(db.Integer, nullable=False, default=1, server_default="1")
+    updated_by = db.Column(db.Uuid(as_uuid=False), nullable=True)
 
     assignment = db.relationship("TeachingAssignment")
     room = db.relationship("Room")
@@ -267,6 +271,8 @@ class SpecializationSlot(db.Model):
     day = db.Column(db.String(10), nullable=False)
     start_period = db.Column(db.Integer, nullable=False)
     length = db.Column(db.Integer, nullable=False, default=1)
+    version = db.Column(db.Integer, nullable=False, default=1, server_default="1")
+    updated_by = db.Column(db.Uuid(as_uuid=False), nullable=True)
 
     specialization = db.relationship("Specialization", back_populates="slots")
 
@@ -297,10 +303,12 @@ class LockedBlock(db.Model):
     start_period = db.Column(db.Integer, nullable=False)
     length = db.Column(db.Integer, nullable=False, default=1)
     room_id = db.Column(db.Integer, db.ForeignKey("room.id"), nullable=True)
-    room_locked = db.Column(db.Boolean, nullable=False, default=False, server_default="0")
+    room_locked = db.Column(db.Boolean, nullable=False, default=False, server_default=db.false())
     department = db.Column(db.String(120), nullable=True)  # external owning department
-    is_external = db.Column(db.Boolean, nullable=False, default=True, server_default="1")
+    is_external = db.Column(db.Boolean, nullable=False, default=True, server_default=db.true())
     note = db.Column(db.Text, nullable=True)
+    version = db.Column(db.Integer, nullable=False, default=1, server_default="1")
+    updated_by = db.Column(db.Uuid(as_uuid=False), nullable=True)
 
     assignment = db.relationship("TeachingAssignment")
     subject = db.relationship("Subject")
@@ -333,8 +341,8 @@ class FacultyPreference(db.Model):
     start_period = db.Column(db.Integer, nullable=True)
     end_period = db.Column(db.Integer, nullable=True)  # exclusive
     weight = db.Column(db.Integer, nullable=False, default=5)
-    is_hard = db.Column(db.Boolean, nullable=False, default=False, server_default="0")
-    enabled = db.Column(db.Boolean, nullable=False, default=True, server_default="1")
+    is_hard = db.Column(db.Boolean, nullable=False, default=False, server_default=db.false())
+    enabled = db.Column(db.Boolean, nullable=False, default=True, server_default=db.true())
 
     faculty = db.relationship("Faculty")
     subject = db.relationship("Subject")
@@ -373,6 +381,55 @@ class AdminUser(db.Model):
 
     def get_id(self):
         return str(self.id)
+
+
+class UserProfile(db.Model):
+    """Multi-staff user profile mapped to Supabase auth.users.id."""
+    __tablename__ = "user_profiles"
+    __table_args__ = (
+        db.CheckConstraint("role IN ('admin', 'coordinator', 'viewer')",
+                           name="ck_user_profiles_role"),
+    )
+
+    id = db.Column(db.Uuid(as_uuid=False), primary_key=True)
+    email = db.Column(db.Text, unique=True, nullable=False)
+    full_name = db.Column(db.Text, nullable=False, default="")
+    role = db.Column(db.Text, nullable=False, default="viewer")
+    is_active = db.Column(db.Boolean, nullable=False, default=True, server_default=db.true())
+    created_at = db.Column(
+        db.DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+        server_default=db.func.now(),
+    )
+    updated_at = db.Column(
+        db.DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+        server_default=db.func.now(),
+    )
+
+
+class SolverRun(db.Model):
+    """Persistent lock and audit record for CP-SAT solver runs."""
+    __tablename__ = "solver_runs"
+    __table_args__ = (
+        db.CheckConstraint("status IN ('queued', 'running', 'completed', 'failed')",
+                           name="ck_solver_runs_status"),
+    )
+
+    id = db.Column(db.Integer, primary_key=True)
+    status = db.Column(db.Text, nullable=False, default="queued")
+    started_by = db.Column(db.Uuid(as_uuid=False), nullable=True)
+    started_at = db.Column(
+        db.DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+        server_default=db.func.now(),
+    )
+    finished_at = db.Column(db.DateTime(timezone=True), nullable=True)
+    error_message = db.Column(db.Text, nullable=True)
 
 
 def init_db(app):

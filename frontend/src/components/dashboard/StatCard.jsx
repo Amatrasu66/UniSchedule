@@ -11,17 +11,17 @@ export function StatCard({ label, value, icon: Icon, to, className }) {
   const inner = (
     <>
       <div className="flex items-center justify-between gap-2">
-        <span className="font-display text-[2rem] leading-none font-semibold text-ink tabular-nums">
+        <span className="font-display text-[2rem] leading-none font-semibold text-[#0F172A] tabular-nums">
           {value}
         </span>
-        {Icon ? <Icon className="size-5 shrink-0 text-muted-foreground" aria-hidden="true" /> : null}
+        {Icon ? <Icon className="size-5 shrink-0 text-slate-400" aria-hidden="true" /> : null}
       </div>
-      <p className="mt-2 text-[0.78rem] text-muted-foreground">{label}</p>
+      <p className="mt-2 text-[0.78rem] text-slate-500">{label}</p>
     </>
   );
   const classes = cn(
-    "rounded-lg border border-line bg-panel p-4",
-    to && "transition-colors outline-none hover:border-brass focus-visible:ring-2 focus-visible:ring-ring",
+    "rounded-lg border border-slate-200 bg-white p-4",
+    to && "transition-colors outline-none hover:border-slate-400 focus-visible:ring-2 focus-visible:ring-[#0F172A]/20",
     className
   );
   if (to) {

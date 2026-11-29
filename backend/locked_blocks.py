@@ -547,12 +547,13 @@ def create_locked_block(db, *, assignment_id, day, start_period, length,
                    "Could not persist locked block.", {})])
 
 
-def delete_locked_block(db, locked_block_id):
+def delete_locked_block(db, locked_block_id, expected_version=None, updated_by=None):
     """Atomically remove a LockedBlock and its ScheduledClass rows.
 
     Removal never invalidates the remaining schedule (it only frees
     resources), so cancellation is always permitted once the block exists.
     """
+    from backend.helpers import verify_expected_version
     from backend.models import LockedBlock, ScheduledClass
     lb = LockedBlock.query.get(locked_block_id)
     if lb is None:
@@ -561,6 +562,7 @@ def delete_locked_block(db, locked_block_id):
             [_fail("UNKNOWN_LOCKED_BLOCK",
                    f"Locked block {locked_block_id} does not exist.",
                    {"locked_block_id": locked_block_id})])
+    verify_expected_version(lb, expected_version, "locked block")
     try:
         ScheduledClass.query.filter_by(locked_block_id=lb.id).delete()
         db.session.delete(lb)

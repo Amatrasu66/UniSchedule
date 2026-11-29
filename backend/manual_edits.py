@@ -408,7 +408,7 @@ def validate_move_candidate(db, scheduled_class_id, *, day, start_period,
 
 # ------------------------------------------------------- mutation
 def move_scheduled_class(db, scheduled_class_id, *, day, start_period,
-                         room_id):
+                         room_id, expected_version=None, updated_by=None):
     """Atomically move one scheduled class.
 
     Validates first (no writes), then updates day/start/room, flushes,
@@ -417,7 +417,11 @@ def move_scheduled_class(db, scheduled_class_id, *, day, start_period,
     Returns (ScheduledClass, MoveValidationResult). Never moves unrelated
     classes, never reruns the solver, preserves run_id.
     """
+    from backend.helpers import StaleVersionError, bump_version_and_audit, verify_expected_version
     from backend.models import ScheduledClass
+    sc_existing = ScheduledClass.query.get(scheduled_class_id)
+    if sc_existing is not None:
+        verify_expected_version(sc_existing, expected_version, "scheduled class")
     result = validate_move_candidate(
         db, scheduled_class_id, day=day, start_period=start_period,
         room_id=room_id)
@@ -429,9 +433,11 @@ def move_scheduled_class(db, scheduled_class_id, *, day, start_period,
         return sc, result
     try:
         sc = ScheduledClass.query.get(scheduled_class_id)
+        verify_expected_version(sc, expected_version, "scheduled class")
         sc.day = result.candidate["day"]
         sc.start_period = result.candidate["start_period"]
         sc.room_id = result.candidate["room_id"]
+        bump_version_and_audit(sc, updated_by)
         db.session.flush()
         # Post-flush verification against rebuilt state (still uncommitted:
         # a failure here rolls back to the original placement).
@@ -454,6 +460,9 @@ def move_scheduled_class(db, scheduled_class_id, *, day, start_period,
         db.session.commit()
         db.session.refresh(sc)
         return sc, result
+    except StaleVersionError:
+        db.session.rollback()
+        raise
     except ManualEditError:
         db.session.rollback()
         raise

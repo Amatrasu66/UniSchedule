@@ -11,6 +11,9 @@ const dirname = path.dirname(fileURLToPath(import.meta.url))
 // workers exceed the startup budget on small machines.
 export default defineConfig({
   plugins: [react()],
+  define: {
+    "import.meta.env.VITE_API_URL": JSON.stringify(""),
+  },
   resolve: {
     alias: {
       '@': path.resolve(dirname, './src'),

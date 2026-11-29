@@ -32,8 +32,8 @@ UPGRADE_DDL = [
         start_period INTEGER,
         end_period INTEGER,
         weight INTEGER NOT NULL DEFAULT 5,
-        is_hard BOOLEAN NOT NULL DEFAULT 0,
-        enabled BOOLEAN NOT NULL DEFAULT 1,
+        is_hard BOOLEAN NOT NULL DEFAULT false,
+        enabled BOOLEAN NOT NULL DEFAULT true,
         CONSTRAINT ck_faculty_preference_weight CHECK (weight >= 1 AND weight <= 10)
     )""",
     "CREATE INDEX IF NOT EXISTS ix_faculty_preference_faculty "
@@ -48,10 +48,12 @@ DOWNGRADE_DDL = [
 
 
 def upgrade(conn):
-    for stmt in UPGRADE_DDL:
-        conn.execute(stmt)
+    from backend.migrations.versions._helpers import ensure_table, exec_sql
+    ensure_table(conn, "faculty_preference", UPGRADE_DDL[0])
+    exec_sql(conn, UPGRADE_DDL[1])
 
 
 def downgrade(conn):
+    from backend.migrations.versions._helpers import exec_sql
     for stmt in DOWNGRADE_DDL:
-        conn.execute(stmt)
+        exec_sql(conn, stmt)

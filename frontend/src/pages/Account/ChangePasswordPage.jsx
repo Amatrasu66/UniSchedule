@@ -1,47 +1,34 @@
 import { useState } from "react";
-import { Eye, EyeOff } from "lucide-react";
+import { LoaderCircle } from "lucide-react";
 
-import { Page, Panel } from "@/components/layout/page.jsx";
-import { Button } from "@/components/ui/button.jsx";
-import { Input } from "@/components/ui/input.jsx";
-import { Label } from "@/components/ui/label.jsx";
+import { AuthLayout } from "@/components/auth/AuthLayout.jsx";
+import { PasswordInput } from "@/components/auth/PasswordInput.jsx";
 import { FieldError, MutationFailure } from "@/components/feedback/mutation.jsx";
 import { useAuth } from "@/hooks/use-auth.js";
 import { useMutation } from "@/hooks/use-mutation.js";
 import { useToast } from "@/hooks/use-toast.js";
+import { isSupabaseConfigured, supabase } from "@/lib/supabase.js";
 import { changePassword } from "@/services/api/auth.js";
 
-function PasswordField({ id, label, help, value, onChange, fieldError, disabled, show, onToggleShow }) {
+function PasswordField({ id, label, help, value, onChange, fieldError, disabled }) {
   return (
     <div>
-      <Label htmlFor={id}>{label}</Label>
-      <div className="relative mt-1.5">
-        <Input
-          id={id}
-          type={show ? "text" : "password"}
-          required
-          minLength={8}
-          autoComplete={id === "current_password" ? "current-password" : "new-password"}
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          disabled={disabled}
-          aria-describedby={fieldError ? `${id}-error` : undefined}
-          className="pr-10"
-        />
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          onClick={onToggleShow}
-          disabled={disabled}
-          aria-label={show ? `Hide ${label.toLowerCase()}` : `Show ${label.toLowerCase()}`}
-          aria-pressed={show}
-          className="absolute top-1/2 right-1 h-7 w-7 -translate-y-1/2"
-        >
-          {show ? <EyeOff aria-hidden="true" /> : <Eye aria-hidden="true" />}
-        </Button>
-      </div>
-      {help ? <p className="mt-1 text-xs text-muted-foreground">{help}</p> : null}
+      <label htmlFor={id} className="mb-1.5 block text-sm font-medium text-slate-800">
+        {label}
+      </label>
+      <PasswordInput
+        id={id}
+        required
+        minLength={8}
+        autoComplete={id === "current_password" ? "current-password" : "new-password"}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        disabled={disabled}
+        aria-describedby={fieldError ? `${id}-error` : undefined}
+        showLabel={`Show ${label.toLowerCase()}`}
+        hideLabel={`Hide ${label.toLowerCase()}`}
+      />
+      {help ? <p className="mt-1.5 text-xs text-slate-500">{help}</p> : null}
       <FieldError id={`${id}-error`} message={fieldError} />
     </div>
   );
@@ -50,13 +37,34 @@ function PasswordField({ id, label, help, value, onChange, fieldError, disabled,
 export function ChangePasswordPage() {
   const toast = useToast();
   const { user } = useAuth();
-  const { execute, isSubmitting, error, fieldErrors } = useMutation(changePassword);
+  const { execute, isSubmitting, error, fieldErrors } = useMutation(async ({
+    currentPassword: cur,
+    newPassword: nextPwd,
+    confirmPassword: confirmPwd,
+  }) => {
+    if (isSupabaseConfigured()) {
+      if (nextPwd.length < 8) {
+        throw new Error("New password must be at least 8 characters.");
+      }
+      if (nextPwd !== confirmPwd) {
+        throw new Error("New password and confirmation don't match.");
+      }
+      const { error: sbErr } = await supabase.auth.updateUser({ password: nextPwd });
+      if (sbErr) {
+        throw new Error(sbErr.message || "Could not update password.");
+      }
+      return { ok: true, message: "Password updated." };
+    }
+    return changePassword({
+      currentPassword: cur,
+      newPassword: nextPwd,
+      confirmPassword: confirmPwd,
+    });
+  });
+
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
-  const [showCurrent, setShowCurrent] = useState(false);
-  const [showNew, setShowNew] = useState(false);
-  const [showConfirm, setShowConfirm] = useState(false);
 
   async function handleSubmit(event) {
     event.preventDefault();
@@ -76,51 +84,58 @@ export function ChangePasswordPage() {
   }
 
   return (
-    <Page
-      title="Change Password"
-      subtitle={user ? `Signed in as ${user.username}.` : "Update your sign-in password."}
-    >
-      <div className="max-w-[420px]">
-        <Panel accent="steel" title="Update password">
-          <form onSubmit={handleSubmit} className="space-y-4">
-            <MutationFailure error={error} />
-            <PasswordField
-              id="current_password"
-              label="Current password"
-              value={currentPassword}
-              onChange={setCurrentPassword}
-              fieldError={fieldErrors.current_password}
-              disabled={isSubmitting}
-              show={showCurrent}
-              onToggleShow={() => setShowCurrent((s) => !s)}
-            />
-            <PasswordField
-              id="new_password"
-              label="New password"
-              help="At least 8 characters."
-              value={newPassword}
-              onChange={setNewPassword}
-              fieldError={fieldErrors.new_password}
-              disabled={isSubmitting}
-              show={showNew}
-              onToggleShow={() => setShowNew((s) => !s)}
-            />
-            <PasswordField
-              id="confirm_password"
-              label="Confirm new password"
-              value={confirmPassword}
-              onChange={setConfirmPassword}
-              fieldError={fieldErrors.confirm_password}
-              disabled={isSubmitting}
-              show={showConfirm}
-              onToggleShow={() => setShowConfirm((s) => !s)}
-            />
-            <Button type="submit" disabled={isSubmitting}>
-              {isSubmitting ? "Changing…" : "Change Password"}
-            </Button>
-          </form>
-        </Panel>
+    <AuthLayout alignTop>
+      <div className="mb-7">
+        <h1 className="font-display text-2xl font-semibold tracking-tight text-[#0F172A]">
+          Change password
+        </h1>
+        <p className="mt-1.5 text-sm text-slate-600">
+          {user ? `Signed in as ${user.username}.` : "Update your sign-in password."}
+        </p>
       </div>
-    </Page>
+
+      <form onSubmit={handleSubmit} className="space-y-4">
+        <MutationFailure error={error} />
+        <PasswordField
+          id="current_password"
+          label="Current password"
+          value={currentPassword}
+          onChange={setCurrentPassword}
+          fieldError={fieldErrors.current_password}
+          disabled={isSubmitting}
+        />
+        <PasswordField
+          id="new_password"
+          label="New password"
+          help="At least 8 characters."
+          value={newPassword}
+          onChange={setNewPassword}
+          fieldError={fieldErrors.new_password}
+          disabled={isSubmitting}
+        />
+        <PasswordField
+          id="confirm_password"
+          label="Confirm new password"
+          value={confirmPassword}
+          onChange={setConfirmPassword}
+          fieldError={fieldErrors.confirm_password}
+          disabled={isSubmitting}
+        />
+        <button
+          type="submit"
+          disabled={isSubmitting}
+          className="mt-1 flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-lg bg-[#0F172A] text-sm font-medium text-white transition hover:bg-[#1E293B] disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          {isSubmitting ? (
+            <>
+              <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
+              Updating password…
+            </>
+          ) : (
+            "Update password"
+          )}
+        </button>
+      </form>
+    </AuthLayout>
   );
 }

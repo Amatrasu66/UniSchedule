@@ -425,7 +425,9 @@ def _verify_post_swap(db, assignment_a_id, assignment_b_id,
 
 
 # ------------------------------------------------------- mutation
-def swap_faculty(db, assignment_a_id, assignment_b_id):
+def swap_faculty(db, assignment_a_id, assignment_b_id,
+                 expected_version_a=None, expected_version_b=None,
+                 updated_by=None):
     """Atomically exchange the faculties of two teaching assignments.
 
     Validates both sides first (no writes), then sets both faculty_id
@@ -434,7 +436,14 @@ def swap_faculty(db, assignment_a_id, assignment_b_id):
     leaving the database byte-identical — never A-moved/B-not.
     Returns (assignment_a, assignment_b, SwapValidationResult).
     """
+    from backend.helpers import StaleVersionError, bump_version_and_audit, verify_expected_version
     from backend.models import TeachingAssignment
+    existing_a = TeachingAssignment.query.get(assignment_a_id)
+    existing_b = TeachingAssignment.query.get(assignment_b_id)
+    if existing_a is not None:
+        verify_expected_version(existing_a, expected_version_a, "teaching assignment")
+    if existing_b is not None:
+        verify_expected_version(existing_b, expected_version_b, "teaching assignment")
     result = validate_faculty_swap(db, assignment_a_id, assignment_b_id)
     if not result.ok:
         raise FacultySwapError(
@@ -447,8 +456,12 @@ def swap_faculty(db, assignment_a_id, assignment_b_id):
     try:
         assignment_a = TeachingAssignment.query.get(result.assignment_a_id)
         assignment_b = TeachingAssignment.query.get(result.assignment_b_id)
+        verify_expected_version(assignment_a, expected_version_a, "teaching assignment")
+        verify_expected_version(assignment_b, expected_version_b, "teaching assignment")
         assignment_a.faculty_id = result.faculty_b_id
         assignment_b.faculty_id = result.faculty_a_id
+        bump_version_and_audit(assignment_a, updated_by)
+        bump_version_and_audit(assignment_b, updated_by)
         db.session.flush()
         # Post-flush verification against rebuilt state (still uncommitted:
         # a failure here rolls back both sides together).
@@ -468,6 +481,9 @@ def swap_faculty(db, assignment_a_id, assignment_b_id):
         db.session.refresh(assignment_a)
         db.session.refresh(assignment_b)
         return assignment_a, assignment_b, result
+    except StaleVersionError:
+        db.session.rollback()
+        raise
     except FacultySwapError:
         db.session.rollback()
         raise

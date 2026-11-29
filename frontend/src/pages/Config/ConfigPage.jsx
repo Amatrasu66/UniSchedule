@@ -1,33 +1,81 @@
 import { useState } from "react";
 
+import { InfoDrawerButton, InfoSpecCard } from "@/components/layout/InfoDrawerButton.jsx";
 import { Page, Panel } from "@/components/layout/page.jsx";
 import { PageLoading, QueryError } from "@/components/feedback/data-states.jsx";
+import { FieldError, MutationFailure } from "@/components/feedback/mutation.jsx";
 import { Button } from "@/components/ui/button.jsx";
 import { Input } from "@/components/ui/input.jsx";
 import { Label } from "@/components/ui/label.jsx";
-import { FieldError, MutationFailure } from "@/components/feedback/mutation.jsx";
 import { useApi } from "@/hooks/use-api.js";
 import { useMutation } from "@/hooks/use-mutation.js";
 import { useToast } from "@/hooks/use-toast.js";
-import { emitOnSuccess, CONFIG_DOMAINS } from "@/lib/propagation.js";
+import { CONFIG_DOMAINS, emitOnSuccess } from "@/lib/propagation.js";
 import { getConfig, saveConfig } from "@/services/api/config.js";
 
-function ConfigField({ id, label, help, error, children }) {
+function ConfigInfoDrawer() {
+  return (
+    <InfoDrawerButton
+      title="Configuration Guide"
+      description="Field formats, capacity auto-splitting, and scheduling constraints."
+    >
+      <InfoSpecCard title="Capacity & Auto-Splitting" badge="Sections & Labs">
+        <ul className="list-disc space-y-1.5 pl-4">
+          <li>
+            <strong>Max section size:</strong> A section is automatically split into multiple sections once enrollment exceeds this limit.
+          </li>
+          <li>
+            <strong>Max lab group size:</strong> A section is split into smaller lab groups once it exceeds this equipment/seating limit.
+          </li>
+        </ul>
+      </InfoSpecCard>
+
+      <InfoSpecCard title="Days & Periods Format" badge="Schedule Grid">
+        <ul className="list-disc space-y-1.5 pl-4">
+          <li>
+            <strong>Working days:</strong> Comma-separated day names in display order (e.g.,{" "}
+            <code className="rounded bg-slate-200/70 px-1 py-0.5 font-mono text-[0.7rem]">
+              Mon,Tue,Wed,Thu,Fri
+            </code>
+            ).
+          </li>
+          <li>
+            <strong>Periods:</strong> Pipe-separated time ranges in chronological order (e.g.,{" "}
+            <code className="rounded bg-slate-200/70 px-1 py-0.5 font-mono text-[0.7rem]">
+              09:00-10:00|10:00-11:00|...
+            </code>
+            ). Period index <code className="font-mono">0, 1, 2...</code> is used internally.
+          </li>
+        </ul>
+      </InfoSpecCard>
+
+      <InfoSpecCard title="Scheduling Rules" badge="Solver">
+        <ul className="list-disc space-y-1.5 pl-4">
+          <li>
+            <strong>Lunch break after period #:</strong> For example, <code className="font-mono">3</code> places the break between period index <code className="font-mono">2</code> and <code className="font-mono">3</code>; no multi-period class may span across it. Leave blank for no break.
+          </li>
+          <li>
+            <strong>Max consecutive teaching periods:</strong> Caps how many back-to-back periods a faculty member can teach before a break is required.
+          </li>
+        </ul>
+      </InfoSpecCard>
+    </InfoDrawerButton>
+  );
+}
+
+function ConfigField({ id, label, error, children }) {
   return (
     <div>
       <Label htmlFor={id}>{label}</Label>
       <div className="mt-1.5">{children}</div>
-      {help ? <p className="mt-1 text-xs text-muted-foreground">{help}</p> : null}
       <FieldError id={`${id}-error`} message={error} />
     </div>
   );
 }
 
 /**
- * Editable scheduling configuration. All fields mirror the Jinja config
- * form; validation stays server-side and field errors map back onto inputs.
- * Remounted (via key) whenever fresh config arrives so the form always
- * starts from backend truth.
+ * Editable scheduling configuration. All fields mirror the backend config
+ * contract; validation stays server-side and field errors map back onto inputs.
  */
 function ConfigForm({ initial, onSaved }) {
   const toast = useToast();
@@ -54,8 +102,6 @@ function ConfigForm({ initial, onSaved }) {
     if (result.ok) {
       toast.success(result.data.message || "Configuration saved.");
       onSaved();
-      // Phase 6P: notify mounted config consumers (same-tick as the local
-      // onSaved retry, so React batches both into a single GET).
       emitOnSuccess(result, CONFIG_DOMAINS);
     } else if (result.error) {
       toast.error(result.error.message || "Could not save configuration.");
@@ -67,7 +113,7 @@ function ConfigForm({ initial, onSaved }) {
   return (
     <form onSubmit={handleSubmit} className="space-y-5">
       <MutationFailure error={error} />
-      <Panel accent="steel" title="Session / General">
+      <Panel title="Session / General">
         <ConfigField id="session_name" label="Session name" error={fieldErrors.session_name}>
           <Input
             id="session_name"
@@ -79,12 +125,11 @@ function ConfigForm({ initial, onSaved }) {
         </ConfigField>
       </Panel>
 
-      <Panel accent="steel" title="Capacity" description="How cohorts are split into sections and lab groups.">
+      <Panel title="Capacity" description="How cohorts are split into sections and lab groups.">
         <div className="grid gap-4 sm:grid-cols-2">
           <ConfigField
             id="max_section_size"
             label="Max section size"
-            help="A section is split into more sections once it exceeds this."
             error={fieldErrors.max_section_size}
           >
             <Input
@@ -100,7 +145,6 @@ function ConfigForm({ initial, onSaved }) {
           <ConfigField
             id="max_lab_group_size"
             label="Max lab group size"
-            help="A section is split into lab groups once it exceeds this (equipment limit)."
             error={fieldErrors.max_lab_group_size}
           >
             <Input
@@ -116,7 +160,7 @@ function ConfigForm({ initial, onSaved }) {
         </div>
       </Panel>
 
-      <Panel accent="sage" title="Days & Periods">
+      <Panel title="Days & Periods">
         <div className="space-y-4">
           <ConfigField id="working_days" label="Working days (comma separated)" error={fieldErrors.working_days}>
             <Input
@@ -130,7 +174,6 @@ function ConfigForm({ initial, onSaved }) {
           <ConfigField
             id="periods"
             label="Periods (pipe-separated, in order)"
-            help="e.g. 09:00-10:00|10:00-11:00|... — the index (0,1,2...) is what's used internally."
             error={fieldErrors.periods}
           >
             <Input
@@ -144,12 +187,11 @@ function ConfigForm({ initial, onSaved }) {
         </div>
       </Panel>
 
-      <Panel accent="sage" title="Scheduling Rules">
+      <Panel title="Scheduling Rules">
         <div className="grid gap-4 sm:grid-cols-2">
           <ConfigField
             id="break_after_periods"
             label="Lunch break after period # (blank = none)"
-            help="e.g. 3 means break falls between period index 2 and 3 — no class may span across it."
             error={fieldErrors.break_after_periods}
           >
             <Input
@@ -163,7 +205,7 @@ function ConfigForm({ initial, onSaved }) {
           </ConfigField>
           <ConfigField
             id="max_consecutive_teaching"
-            label="Max consecutive teaching periods before a faculty break is required"
+            label="Max consecutive teaching periods"
             error={fieldErrors.max_consecutive_teaching}
           >
             <Input
@@ -208,7 +250,11 @@ export function ConfigPage() {
   }
 
   return (
-    <Page title="Configuration" subtitle={config.session_name || "Scheduling configuration for this institution."}>
+    <Page
+      title="Configuration"
+      subtitle={config.session_name || "Scheduling configuration for this institution."}
+      actions={<ConfigInfoDrawer />}
+    >
       <div className="max-w-[720px]">
         <ConfigForm key={config.id} initial={config} onSaved={retry} />
       </div>
