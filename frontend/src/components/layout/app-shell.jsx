@@ -30,7 +30,7 @@ export function AppShell() {
   }, []);
 
   return (
-    <SidebarProvider defaultOpen={true}>
+    <SidebarProvider defaultOpen={false}>
       <div className="flex min-h-svh w-full bg-[#F8FAFC]">
         {/* Official shadcn Sidebar with icon collapsible rail and mobile drawer support */}
         <AppSidebar onOpenSearch={() => setSearchOpen(true)} />
