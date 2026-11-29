@@ -213,7 +213,7 @@ def api_staff_update_status(user_id):
 def api_admin_users_list():
     profiles = (
         UserProfile.query
-        .order_by(UserProfile.is_active.asc(), UserProfile.created_at.desc())
+        .order_by(UserProfile.created_at.desc())
         .all()
     )
     return jsonify({"users": [_staff_json(p) for p in profiles]})

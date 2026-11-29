@@ -102,8 +102,8 @@ def resolve_authenticated_user():
     if getattr(g, "current_user", None) is not None:
         if not getattr(g.current_user, "is_active", True):
             return error_contract.error_response(
-                code=error_contract.ACCOUNT_PENDING_APPROVAL,
-                message="Your account is pending administrator approval.",
+                code=error_contract.ACCOUNT_DEACTIVATED,
+                message="This account has been deactivated. Contact an administrator.",
                 status=403,
             )
         return None
@@ -135,14 +135,14 @@ def resolve_authenticated_user():
                 email=email,
                 full_name=full_name,
                 role="viewer",
-                is_active=False,
+                is_active=True,
             )
             db.session.add(profile)
             db.session.commit()
         if not profile.is_active:
             return error_contract.error_response(
-                code=error_contract.ACCOUNT_PENDING_APPROVAL,
-                message="Your account is pending administrator approval.",
+                code=error_contract.ACCOUNT_DEACTIVATED,
+                message="This account has been deactivated. Contact an administrator.",
                 status=403,
             )
         g.current_user = AuthenticatedUser(

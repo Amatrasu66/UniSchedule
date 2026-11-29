@@ -4,7 +4,6 @@ import { RequireAuth } from "./auth.jsx";
 import { AppShell } from "@/components/layout/app-shell.jsx";
 import { LoginPage } from "@/pages/Login/LoginPage.jsx";
 import { SignUpPage } from "@/pages/Auth/SignUpPage.jsx";
-import { PendingApprovalPage } from "@/pages/Auth/PendingApprovalPage.jsx";
 import { ForgotPasswordPage } from "@/pages/Auth/ForgotPasswordPage.jsx";
 import { ResetPasswordPage } from "@/pages/Auth/ResetPasswordPage.jsx";
 import { StaffPage } from "@/pages/Staff/StaffPage.jsx";
@@ -33,7 +32,6 @@ import { NotFoundPage } from "@/pages/NotFoundPage.jsx";
 export const router = createBrowserRouter([
   { path: "/login", element: <LoginPage /> },
   { path: "/signup", element: <SignUpPage /> },
-  { path: "/pending-approval", element: <PendingApprovalPage /> },
   { path: "/forgot-password", element: <ForgotPasswordPage /> },
   { path: "/reset-password", element: <ResetPasswordPage /> },
   {

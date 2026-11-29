@@ -25,9 +25,6 @@ export function LoginPage() {
   if (status === "in") {
     return <Navigate to={next} replace />;
   }
-  if (status === "pending") {
-    return <Navigate to="/pending-approval" replace />;
-  }
 
   const displayError = error || authError;
   const loadingAuth = status === "loading";

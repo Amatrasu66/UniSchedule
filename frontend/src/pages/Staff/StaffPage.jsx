@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { RefreshCw, ShieldAlert } from "lucide-react";
 
 import { Page, Panel } from "@/components/layout/page.jsx";
@@ -32,22 +32,7 @@ export function StaffPage() {
   const [users, setUsers] = useState([]);
   const [loading, setLoading] = useState(Boolean(isAdmin));
   const [error, setError] = useState(null);
-  const [pendingRoles, setPendingRoles] = useState({});
   const [busyId, setBusyId] = useState(null);
-
-  const applyUsersList = useCallback((data) => {
-    const list = Array.isArray(data?.users) ? data.users : [];
-    setUsers(list);
-    setPendingRoles((prev) => {
-      const next = { ...prev };
-      for (const item of list) {
-        if (!next[item.id]) {
-          next[item.id] = item.role || "viewer";
-        }
-      }
-      return next;
-    });
-  }, []);
 
   const loadUsers = useCallback(async () => {
     if (!isAdmin) {
@@ -58,13 +43,13 @@ export function StaffPage() {
     setError(null);
     try {
       const data = await getAdminUsers();
-      applyUsersList(data);
+      setUsers(Array.isArray(data?.users) ? data.users : []);
     } catch (err) {
       setError(err?.message || "Failed to load staff accounts.");
     } finally {
       setLoading(false);
     }
-  }, [applyUsersList, isAdmin]);
+  }, [isAdmin]);
 
   useEffect(() => {
     if (!isAdmin) return undefined;
@@ -73,7 +58,7 @@ export function StaffPage() {
       .then((data) => {
         if (active) {
           setError(null);
-          applyUsersList(data);
+          setUsers(Array.isArray(data?.users) ? data.users : []);
         }
       })
       .catch((err) => {
@@ -87,31 +72,7 @@ export function StaffPage() {
     return () => {
       active = false;
     };
-  }, [applyUsersList, isAdmin]);
-
-  const pendingUsers = useMemo(
-    () => users.filter((item) => !item.is_active),
-    [users]
-  );
-
-  async function handleApprove(item) {
-    const role = pendingRoles[item.id] || item.role || "viewer";
-    setBusyId(item.id);
-    try {
-      const res = await updateAdminUser(item.id, { role, is_active: true });
-      const updated = res?.user;
-      if (updated) {
-        setUsers((prev) => prev.map((u) => (u.id === item.id ? updated : u)));
-      } else {
-        await loadUsers();
-      }
-      toast.success(`Approved ${item.email} as ${role}.`);
-    } catch (err) {
-      toast.error(err?.message || "Could not approve user.");
-    } finally {
-      setBusyId(null);
-    }
-  }
+  }, [isAdmin]);
 
   async function handleRoleChange(item, nextRole) {
     setBusyId(item.id);
@@ -161,8 +122,8 @@ export function StaffPage() {
           <div className="flex items-start gap-3 text-sm text-muted-foreground">
             <ShieldAlert className="h-5 w-5 text-destructive shrink-0 mt-0.5" />
             <p>
-              Only institution administrators can review pending sign-ups or
-              modify staff roles.
+              Only institution administrators can manage staff roles and account
+              access.
             </p>
           </div>
         </Panel>
@@ -173,7 +134,7 @@ export function StaffPage() {
   return (
     <Page
       title="Staff"
-      subtitle="Approve new sign-ups and manage staff roles."
+      subtitle="Manage staff roles and account access."
       actions={
         <Button
           type="button"
@@ -197,77 +158,7 @@ export function StaffPage() {
           </div>
         ) : null}
 
-        <Panel
-          accent="brass"
-          title={
-            <span className="inline-flex items-center gap-2">
-              <span>Pending Approvals</span>
-              <Badge variant={pendingUsers.length > 0 ? "default" : "secondary"}>
-                {pendingUsers.length}
-              </Badge>
-            </span>
-          }
-        >
-          {loading && users.length === 0 ? (
-            <p className="text-sm text-muted-foreground">Loading pending requests…</p>
-          ) : pendingUsers.length === 0 ? (
-            <p className="text-sm text-muted-foreground">
-              No accounts are waiting for approval.
-            </p>
-          ) : (
-            <div className="divide-y divide-border">
-              {pendingUsers.map((item) => {
-                const selectedRole = pendingRoles[item.id] || item.role || "viewer";
-                const isBusy = busyId === item.id;
-                return (
-                  <div
-                    key={item.id}
-                    className="py-3 first:pt-0 last:pb-0 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3"
-                  >
-                    <div className="min-w-0">
-                      <p className="text-sm font-medium text-foreground truncate">
-                        {item.full_name || item.email}
-                      </p>
-                      <p className="text-xs text-muted-foreground truncate">
-                        {item.email} · Requested {formatDate(item.created_at)}
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      <select
-                        aria-label={`Assign role for ${item.email}`}
-                        value={selectedRole}
-                        disabled={isBusy}
-                        onChange={(e) =>
-                          setPendingRoles((prev) => ({
-                            ...prev,
-                            [item.id]: e.target.value,
-                          }))
-                        }
-                        className="h-9 rounded-md border border-input bg-background px-2.5 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
-                      >
-                        {ROLES.map((r) => (
-                          <option key={r.value} value={r.value}>
-                            {r.label}
-                          </option>
-                        ))}
-                      </select>
-                      <Button
-                        type="button"
-                        size="sm"
-                        disabled={isBusy}
-                        onClick={() => handleApprove(item)}
-                      >
-                        {isBusy ? "Approving…" : "Approve"}
-                      </Button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </Panel>
-
-        <Panel accent="steel" title="All Staff">
+        <Panel accent="steel" title="Staff Accounts">
           {loading && users.length === 0 ? (
             <p className="text-sm text-muted-foreground">Loading staff accounts…</p>
           ) : users.length === 0 ? (

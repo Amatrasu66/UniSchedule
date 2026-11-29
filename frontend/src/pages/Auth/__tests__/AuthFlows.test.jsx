@@ -7,7 +7,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { PasswordInput } from "@/components/auth/PasswordInput.jsx";
 import { LoginPage } from "@/pages/Login/LoginPage.jsx";
 import { SignUpPage } from "@/pages/Auth/SignUpPage.jsx";
-import { PendingApprovalPage } from "@/pages/Auth/PendingApprovalPage.jsx";
 import { AuthProvider, RequireAuth } from "@/app/auth.jsx";
 import { ApiError } from "@/services/api/client.js";
 import * as authApi from "@/services/api/auth.js";
@@ -85,6 +84,7 @@ describe("LoginPage", () => {
     vi.spyOn(authHook, "useAuth").mockReturnValue({
       status: "out",
       user: null,
+      authError: "",
       refresh: vi.fn(),
     });
 
@@ -121,6 +121,7 @@ describe("SignUpPage", () => {
 
     const links = Array.from(el.querySelectorAll("a"));
     expect(links.some((a) => a.getAttribute("href") === "/login")).toBe(true);
+    expect(el.textContent).not.toMatch(/administrator.*approve/i);
 
     const [nameInput, emailInput, pwdInput, confirmInput] = Array.from(
       el.querySelectorAll("input")
@@ -141,15 +142,61 @@ describe("SignUpPage", () => {
 
     expect(el.textContent).toContain("Passwords do not match.");
   });
+
+  it("redirects directly to / on signup when Supabase returns an active session", async () => {
+    const refreshMock = vi.fn().mockResolvedValue("in");
+    vi.spyOn(authHook, "useAuth").mockReturnValue({
+      status: "out",
+      user: null,
+      refresh: refreshMock,
+    });
+    const signUpSpy = vi.fn().mockResolvedValue({
+      data: { session: { access_token: "tok" }, user: { id: "u1" } },
+      error: null,
+    });
+    vi.spyOn(supabaseLib.supabase.auth, "signUp").mockImplementation(signUpSpy);
+
+    const el = mount(
+      <MemoryRouter initialEntries={["/signup"]}>
+        <Routes>
+          <Route path="/signup" element={<SignUpPage />} />
+          <Route path="/" element={<div>Dashboard Screen</div>} />
+          <Route path="/pending-approval" element={<div>Pending Screen</div>} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    const [nameInput, emailInput, pwdInput, confirmInput] = Array.from(
+      el.querySelectorAll("input")
+    );
+    const form = el.querySelector("form");
+
+    await act(async () => {
+      setInputValue(nameInput, "Ada Lovelace");
+      setInputValue(emailInput, "ada@uni.edu");
+      setInputValue(pwdInput, "Secret1234");
+      setInputValue(confirmInput, "Secret1234");
+    });
+
+    await act(async () => {
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    await flush();
+
+    expect(signUpSpy).toHaveBeenCalledTimes(1);
+    expect(refreshMock).toHaveBeenCalledTimes(1);
+    expect(el.textContent).toContain("Dashboard Screen");
+    expect(el.textContent).not.toContain("Pending Screen");
+  });
 });
 
-describe("AuthProvider & PendingApprovalPage", () => {
-  it("redirects to /pending-approval when /api/me returns 403 ACCOUNT_PENDING_APPROVAL", async () => {
+describe("AuthProvider deactivated account handling", () => {
+  it("redirects to /login and surfaces deactivated message on 403 ACCOUNT_DEACTIVATED", async () => {
     vi.spyOn(supabaseLib, "isSupabaseConfigured").mockReturnValue(false);
     vi.spyOn(authApi, "me").mockRejectedValue(
-      new ApiError("Your account is awaiting administrator approval.", {
+      new ApiError("This account has been deactivated. Contact an administrator.", {
         status: 403,
-        payload: { code: "ACCOUNT_PENDING_APPROVAL" },
+        payload: { code: "ACCOUNT_DEACTIVATED" },
       })
     );
 
@@ -165,8 +212,7 @@ describe("AuthProvider & PendingApprovalPage", () => {
                 </RequireAuth>
               }
             />
-            <Route path="/pending-approval" element={<PendingApprovalPage />} />
-            <Route path="/login" element={<div>Login Screen</div>} />
+            <Route path="/login" element={<LoginPage />} />
           </Routes>
         </AuthProvider>
       </MemoryRouter>
@@ -175,8 +221,9 @@ describe("AuthProvider & PendingApprovalPage", () => {
     await flush();
     await flush();
 
-    expect(el.textContent).toContain("Account pending approval");
-    expect(el.textContent).toContain("Check status");
+    expect(el.textContent).toContain(
+      "This account has been deactivated. Contact an administrator."
+    );
     expect(el.textContent).not.toContain("Protected App");
   });
 });

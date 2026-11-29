@@ -24,9 +24,6 @@ export function SignUpPage() {
   if (status === "in") {
     return <Navigate to="/" replace />;
   }
-  if (status === "pending") {
-    return <Navigate to="/pending-approval" replace />;
-  }
 
   async function handleSignUp(e) {
     e.preventDefault();
@@ -76,7 +73,7 @@ export function SignUpPage() {
         return;
       }
       await refresh();
-      navigate("/pending-approval", { replace: true });
+      navigate("/", { replace: true });
     } catch (err) {
       setError(err?.message || "Could not create account.");
     } finally {
@@ -108,11 +105,11 @@ export function SignUpPage() {
       <AuthLayout>
         <div className="space-y-4">
           <h1 className="text-2xl font-semibold tracking-tight text-slate-900">
-            Check your email
+            Check your email to verify your account
           </h1>
           <p className="text-sm text-slate-600 leading-relaxed">
             We sent a verification link to <span className="font-medium text-slate-900">{email.trim()}</span>.
-            After verifying your email, an administrator must also approve your account before you can access UniSchedule.
+            Open the link in that email to activate your account and sign in to UniSchedule.
           </p>
 
           {resendMessage ? (
@@ -135,7 +132,7 @@ export function SignUpPage() {
               to="/login"
               className="font-medium text-[#14213D] underline underline-offset-4 hover:text-slate-900"
             >
-              Back to Sign in
+              Back to sign in
             </Link>
           </p>
         </div>

@@ -72,30 +72,35 @@ class TestSupabaseAuthAndRBAC(unittest.TestCase):
         self.assertEqual(resp.status_code, 401)
         self.assertEqual(resp.get_json()["code"], "AUTH_REQUIRED")
 
-    def test_unprovisioned_user_auto_provisions_pending_and_returns_403(self):
+    def test_unprovisioned_user_auto_provisions_active_viewer_and_returns_200(self):
         unknown_id = str(uuid.uuid4())
         with mock.patch(
             "backend.auth.verify_supabase_jwt",
             return_value={
                 "sub": unknown_id,
                 "aud": "authenticated",
-                "email": "pending@uni.edu",
-                "user_metadata": {"full_name": "Pending User"},
+                "email": "newuser@uni.edu",
+                "user_metadata": {"full_name": "New User"},
             },
         ):
             resp = self.client.get("/api/me", headers=self._auth_headers(unknown_id))
-        self.assertEqual(resp.status_code, 403)
-        self.assertEqual(resp.get_json()["code"], "ACCOUNT_PENDING_APPROVAL")
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.get_json()["role"], "viewer")
         profile = self.m.db.session.get(self.m.UserProfile, unknown_id)
         self.assertIsNotNone(profile)
-        self.assertFalse(profile.is_active)
+        self.assertTrue(profile.is_active)
         self.assertEqual(profile.role, "viewer")
 
     def test_inactive_user_returns_403(self):
         with self._mock_jwt(self.inactive_id):
             resp = self.client.get("/api/me", headers=self._auth_headers(self.inactive_id))
         self.assertEqual(resp.status_code, 403)
-        self.assertEqual(resp.get_json()["code"], "ACCOUNT_PENDING_APPROVAL")
+        body = resp.get_json()
+        self.assertEqual(body["code"], "ACCOUNT_DEACTIVATED")
+        self.assertEqual(
+            body["error"],
+            "This account has been deactivated. Contact an administrator.",
+        )
 
     def test_viewer_read_only_boundaries(self):
         with self._mock_jwt(self.viewer_id):
@@ -203,8 +208,8 @@ class TestSupabaseAuthAndRBAC(unittest.TestCase):
             )
             self.assertEqual(forbidden_patch.status_code, 403)
 
-    def test_admin_users_approval_flow(self):
-        # Admin lists users with pending/inactive first
+    def test_admin_users_role_and_status_management(self):
+        # Admin lists users ordered by created_at DESC
         with self._mock_jwt(self.admin_id):
             list_resp = self.client.get(
                 "/api/admin/users", headers=self._auth_headers(self.admin_id)
@@ -212,7 +217,6 @@ class TestSupabaseAuthAndRBAC(unittest.TestCase):
             self.assertEqual(list_resp.status_code, 200)
             users = list_resp.get_json()["users"]
             self.assertGreaterEqual(len(users), 4)
-            self.assertFalse(users[0]["is_active"])
 
             # Last active admin cannot demote or deactivate self
             demote_self = self.client.patch(

@@ -1,4 +1,4 @@
--- Supabase PostgreSQL trigger: auto-provision pending user_profiles on auth.users signup.
+-- Supabase PostgreSQL trigger: auto-provision active viewer user_profiles on auth.users signup.
 -- Applied to Supabase project `mendkvgmdnmhdimuycum` via Supabase MCP.
 
 CREATE OR REPLACE FUNCTION public.handle_new_auth_user()
@@ -14,7 +14,7 @@ BEGIN
     NEW.email,
     COALESCE(NEW.raw_user_meta_data->>'full_name', ''),
     'viewer',
-    false
+    true
   )
   ON CONFLICT (id) DO NOTHING;
   RETURN NEW;
