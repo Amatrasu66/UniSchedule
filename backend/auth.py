@@ -239,3 +239,29 @@ def invite_supabase_user(email: str, full_name: str = "") -> dict:
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", errors="replace")
         raise RuntimeError(f"Supabase invite failed ({exc.code}): {detail}") from exc
+
+
+def delete_supabase_user(user_id: str) -> None:
+    """Delete a user from Supabase Auth via Admin API (treats 404 as already deleted)."""
+    base = _supabase_url()
+    service_key = (os.environ.get("SUPABASE_SERVICE_ROLE_KEY") or "").strip()
+    if not base or not service_key:
+        return
+
+    url = f"{base}/auth/v1/admin/users/{user_id}"
+    req = urllib.request.Request(
+        url,
+        method="DELETE",
+        headers={
+            "apikey": service_key,
+            "Authorization": f"Bearer {service_key}",
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=15):
+            return
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            return
+        detail = exc.read().decode("utf-8", errors="replace")
+        raise RuntimeError(f"Supabase user deletion failed ({exc.code}): {detail}") from exc

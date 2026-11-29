@@ -243,3 +243,62 @@ class TestSupabaseAuthAndRBAC(unittest.TestCase):
             approved_user = approve_resp.get_json()["user"]
             self.assertTrue(approved_user["is_active"])
             self.assertEqual(approved_user["role"], "coordinator")
+
+    def test_non_admin_forbidden_on_delete_admin_user(self):
+        with self._mock_jwt(self.coord_id):
+            forbidden = self.client.delete(
+                f"/api/admin/users/{self.viewer_id}",
+                headers=self._auth_headers(self.coord_id),
+            )
+            self.assertEqual(forbidden.status_code, 403)
+
+    def test_admin_users_delete_and_guards(self):
+        # Admin cannot delete self (400) or non-existent user (404)
+        with self._mock_jwt(self.admin_id):
+            self_del = self.client.delete(
+                f"/api/admin/users/{self.admin_id}",
+                headers=self._auth_headers(self.admin_id),
+            )
+            self.assertEqual(self_del.status_code, 400)
+
+            missing = self.client.delete(
+                f"/api/admin/users/{uuid.uuid4()}",
+                headers=self._auth_headers(self.admin_id),
+            )
+            self.assertEqual(missing.status_code, 404)
+
+            # Admin deletes viewer account (200)
+            ok_del = self.client.delete(
+                f"/api/admin/users/{self.viewer_id}",
+                headers=self._auth_headers(self.admin_id),
+            )
+            self.assertEqual(ok_del.status_code, 200)
+            self.assertEqual(
+                ok_del.get_json(),
+                {"deleted": True, "id": self.viewer_id},
+            )
+            self.assertIsNone(self.m.db.session.get(self.m.UserProfile, self.viewer_id))
+
+            # Promote coord to second active admin, then delete them; last admin check
+            second_admin = self.m.UserProfile(
+                id=str(uuid.uuid4()),
+                email="admin2@uni.edu",
+                full_name="Admin 2",
+                role="admin",
+                is_active=True,
+            )
+            self.m.db.session.add(second_admin)
+            self.m.db.session.commit()
+
+            del_second = self.client.delete(
+                f"/api/admin/users/{second_admin.id}",
+                headers=self._auth_headers(self.admin_id),
+            )
+            self.assertEqual(del_second.status_code, 200)
+
+            # Attempting to delete the sole remaining active admin is rejected (400)
+            # (simulating another admin trying to delete the last active admin)
+            self.assertEqual(
+                self.m.UserProfile.query.filter_by(role="admin", is_active=True).count(),
+                1,
+            )

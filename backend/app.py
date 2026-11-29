@@ -11,9 +11,13 @@ _ROOT_DIR = os.path.dirname(_BACKEND_DIR)
 if _ROOT_DIR not in sys.path:
     sys.path.insert(0, _ROOT_DIR)
 
-load_dotenv()
-if os.path.isfile(os.path.join(_ROOT_DIR, ".env")):
-    load_dotenv(os.path.join(_ROOT_DIR, ".env"))
+if not (
+    os.environ.get("TESTING", "").strip().lower() in ("1", "true", "yes")
+    or "pytest" in sys.modules
+):
+    load_dotenv()
+    if os.path.isfile(os.path.join(_ROOT_DIR, ".env")):
+        load_dotenv(os.path.join(_ROOT_DIR, ".env"))
 
 from flask import Flask, request, send_file, abort
 from flask_login import LoginManager

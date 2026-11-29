@@ -4,13 +4,15 @@ import {
   CalendarCheck,
   CheckCircle2,
   ClipboardCheck,
+  Compass,
   DoorOpen,
   School,
   Users,
   UsersRound,
 } from "lucide-react";
 
-import { Page, Panel } from "@/components/layout/page.jsx";
+import { InfoDrawerButton } from "@/components/layout/InfoDrawerButton.jsx";
+import { Page } from "@/components/layout/page.jsx";
 import { StatCard } from "@/components/dashboard/StatCard.jsx";
 import { EmptyState, PageLoading, QueryError } from "@/components/feedback/data-states.jsx";
 import { Button } from "@/components/ui/button.jsx";
@@ -29,7 +31,7 @@ const TILES = [
   { key: "scheduled", label: "Scheduled Class Blocks", to: "/timetable", icon: CalendarCheck },
 ];
 
-function GettingStarted({ counts }) {
+function GettingStartedDrawer({ counts }) {
   // Step completion is derived from real counts — no fabricated progress.
   const steps = [
     { label: "Config", to: "/config", done: true, hint: "working days, periods, breaks, size limits" },
@@ -41,31 +43,42 @@ function GettingStarted({ counts }) {
     { label: "Teaching Assignments", to: "/assignments", done: counts.assignments > 0, hint: "who teaches what" },
     { label: "Timetable", to: "/timetable", done: counts.scheduled > 0, hint: "generate the schedule" },
   ];
+
   return (
-    <Panel accent="brass" title="Getting started">
-      <ol className="space-y-2.5">
-        {steps.map((step, index) => (
-          <li key={step.label} className="flex items-start gap-3 text-sm">
-            {step.done ? (
-              <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-sage" aria-label="Done" />
-            ) : (
-              <span
-                className="mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full border border-line text-[0.65rem] text-muted-foreground"
-                aria-hidden="true"
-              >
-                {index + 1}
+    <InfoDrawerButton
+      buttonLabel="Getting started"
+      icon={Compass}
+      title="Getting started"
+      description="Follow these steps to configure your institution and generate a conflict-free timetable."
+    >
+      <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-4">
+        <ol className="space-y-3">
+          {steps.map((step, index) => (
+            <li key={step.label} className="flex items-start gap-3 text-sm">
+              {step.done ? (
+                <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-sage" aria-label="Done" />
+              ) : (
+                <span
+                  className="mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full border border-slate-300 bg-white text-[0.65rem] font-medium text-slate-500"
+                  aria-hidden="true"
+                >
+                  {index + 1}
+                </span>
+              )}
+              <span className={cn(!step.done && "text-slate-600")}>
+                <Link
+                  to={step.to}
+                  className="font-medium text-[#0F172A] underline underline-offset-4 hover:text-slate-700"
+                >
+                  {step.label}
+                </Link>{" "}
+                <span className="text-slate-500">— {step.hint}.</span>
               </span>
-            )}
-            <span className={cn(!step.done && "text-muted-foreground")}>
-              <Link to={step.to} className="font-medium text-steel underline-offset-4 hover:underline">
-                {step.label}
-              </Link>{" "}
-              <span className="text-muted-foreground">— {step.hint}.</span>
-            </span>
-          </li>
-        ))}
-      </ol>
-      <div className="mt-5 flex flex-wrap gap-2">
+            </li>
+          ))}
+        </ol>
+      </div>
+      <div className="flex flex-wrap gap-2 pt-2">
         <Button asChild>
           <Link to="/timetable">Go to Timetable</Link>
         </Button>
@@ -73,7 +86,7 @@ function GettingStarted({ counts }) {
           <Link to="/import">Or import from CSV</Link>
         </Button>
       </div>
-    </Panel>
+    </InfoDrawerButton>
   );
 }
 
@@ -100,7 +113,11 @@ export function DashboardPage() {
   const tiles = TILES.map((tile) => ({ ...tile, value: counts[tile.key] ?? 0 }));
 
   return (
-    <Page title="Dashboard" subtitle={data.session_name || "A quick look at what's been set up so far."}>
+    <Page
+      title="Dashboard"
+      subtitle={data.session_name || "A quick look at what's been set up so far."}
+      actions={<GettingStartedDrawer counts={counts} />}
+    >
       {tiles.length === 0 ? (
         <EmptyState title="No dashboard data" description="The server returned no summary counts." />
       ) : (
@@ -110,8 +127,12 @@ export function DashboardPage() {
           ))}
         </div>
       )}
-      <div className="mt-5">
-        <GettingStarted counts={counts} />
+
+      <div className="flex flex-col items-center justify-center py-16 text-center select-none sm:py-24">
+        <span className="font-display text-4xl font-bold tracking-tight text-[#0F172A] sm:text-5xl">
+          UniSchedule
+        </span>
+        <p className="mt-2 text-sm text-slate-500">University scheduling</p>
       </div>
     </Page>
   );

@@ -280,3 +280,42 @@ def api_admin_users_update(user_id):
     db.session.commit()
     return jsonify({"ok": True, "user": _staff_json(profile)})
 
+
+@auth_bp.route("/admin/users/<user_id>", methods=["DELETE"])
+@require_role("admin")
+def api_admin_users_delete(user_id):
+    import os
+    from flask import current_app
+    from backend.auth import delete_supabase_user
+
+    profile = db.session.get(UserProfile, str(user_id))
+    if profile is None:
+        raise ApiError("Staff user not found.", 404, code=error_contract.NOT_FOUND)
+
+    if str(profile.id) == str(g.current_user.id):
+        raise ApiError(
+            "You cannot delete your own account.",
+            400,
+            code=error_contract.BAD_REQUEST,
+        )
+
+    if profile.role == "admin" and bool(profile.is_active):
+        active_admins = UserProfile.query.filter_by(role="admin", is_active=True).count()
+        if active_admins <= 1:
+            raise ApiError(
+                "Cannot delete the last active administrator.",
+                400,
+                code=error_contract.BAD_REQUEST,
+            )
+
+    is_test_mode = bool(current_app.config.get("TESTING", False))
+    if not is_test_mode and os.environ.get("SUPABASE_URL") and os.environ.get("SUPABASE_SERVICE_ROLE_KEY"):
+        try:
+            delete_supabase_user(str(profile.id))
+        except RuntimeError as exc:
+            raise ApiError(str(exc), 502, code=error_contract.INTERNAL_ERROR)
+
+    db.session.delete(profile)
+    db.session.commit()
+    return jsonify({"deleted": True, "id": str(user_id)})
+

@@ -56,3 +56,11 @@ export function getAdminUsers() {
 export function updateAdminUser(userId, payload) {
   return api.patch(`/api/admin/users/${userId}`, payload);
 }
+
+/**
+ * @param {string} userId
+ * @returns {Promise<{deleted: boolean, id: string}>}
+ */
+export function deleteAdminUser(userId) {
+  return api.del(`/api/admin/users/${userId}`);
+}

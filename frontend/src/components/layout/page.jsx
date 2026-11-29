@@ -45,17 +45,10 @@ export function Page({ title, subtitle, actions, breadcrumbs, children, classNam
   );
 }
 
-/** Card-like content panel with a subtle left-rule accent. */
-export function Panel({ title, description, actions, accent = "ink", children, className }) {
-  const accents = {
-    ink: "border-l-[#0F172A]",
-    brass: "border-l-[#0F172A]",
-    steel: "border-l-steel",
-    sage: "border-l-sage",
-    crimson: "border-l-red-700",
-  };
+/** Card-like content panel with a clean, uniform 1px hairline border. */
+export function Panel({ title, description, actions, children, className }) {
   return (
-    <section className={cn("rounded-lg border border-slate-200 border-l-[3px] bg-white p-5", accents[accent] || accents.ink, className)}>
+    <section className={cn("rounded-lg border border-slate-200 bg-white p-5", className)}>
       {title || description || actions ? (
         <div className="mb-4">
           <div className="flex flex-wrap items-start justify-between gap-2">

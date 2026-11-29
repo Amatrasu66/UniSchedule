@@ -2,9 +2,9 @@ import { useCallback, useMemo, useState } from "react";
 import { Link, useParams } from "react-router";
 import { ArrowLeft, CalendarClock, Plus, SlidersHorizontal, Trash2, Users } from "lucide-react";
 
+import { InfoDrawerButton, InfoSpecCard } from "@/components/layout/InfoDrawerButton.jsx";
 import { Page, Panel } from "@/components/layout/page.jsx";
 import { EmptyState, PageLoading, QueryError } from "@/components/feedback/data-states.jsx";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert.jsx";
 import { Badge } from "@/components/ui/badge.jsx";
 import { Button } from "@/components/ui/button.jsx";
 import {
@@ -406,31 +406,41 @@ export function FacultyPreferencesPage() {
       subtitle={`${preferences.length} soft preference${preferences.length === 1 ? "" : "s"} (future generations only)`}
       breadcrumbs={[{ label: "Faculty", to: "/faculty" }, { label: facultyName }]}
       actions={
-        <Button
-          onClick={() => {
-            setAddKey((key) => key + 1);
-            setAddOpen(true);
-          }}
-        >
-          <Plus aria-hidden="true" />
-          Add Preference
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <InfoDrawerButton
+            title="Faculty Preferences Guide"
+            description="How soft preferences influence future timetable generations."
+          >
+            <InfoSpecCard title="Soft Preferences — Not Unavailability" badge="Solver Hint">
+              <p>
+                Preferences only nudge <strong>future</strong> timetable generations toward
+                convenient slots; a class may still be scheduled outside a preference when
+                nothing better fits, and saving here never moves the current timetable.
+              </p>
+              <p>
+                Hard blocks stay on the{" "}
+                <Link
+                  className="font-medium text-[#0F172A] underline underline-offset-4"
+                  to={`/faculty/${fid}/availability`}
+                >
+                  availability grid
+                </Link>
+                , where a checked slot can never hold a class.
+              </p>
+            </InfoSpecCard>
+          </InfoDrawerButton>
+          <Button
+            onClick={() => {
+              setAddKey((key) => key + 1);
+              setAddOpen(true);
+            }}
+          >
+            <Plus aria-hidden="true" />
+            Add Preference
+          </Button>
+        </div>
       }
     >
-      <Alert variant="info" className="mb-4">
-        <SlidersHorizontal aria-hidden="true" />
-        <AlertTitle>Soft preferences — not unavailability</AlertTitle>
-        <AlertDescription>
-          Preferences only nudge <strong>future</strong> timetable generations toward
-          convenient slots; a class may still be scheduled outside a preference when
-          nothing better fits, and saving here never moves the current timetable. Hard
-          blocks stay on the{" "}
-          <Link className="underline" to={`/faculty/${fid}/availability`}>
-            availability grid
-          </Link>
-          , where a checked slot can never hold a class.
-        </AlertDescription>
-      </Alert>
       {preferences.length === 0 ? (
         <EmptyState
           icon={SlidersHorizontal}
