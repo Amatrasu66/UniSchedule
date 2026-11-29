@@ -19,11 +19,11 @@ export function SearchResultsList({
   return (
     <div
       ref={resultsListRef}
-      className="w-full bg-white/95 border border-line rounded-2xl p-3 shadow-xl backdrop-blur-md max-h-[62vh] overflow-y-auto text-ink"
+      className="w-full bg-white border border-slate-200 rounded-lg p-3 shadow-sm max-h-[62vh] overflow-y-auto text-slate-900"
     >
       {isLoading && !dataCache ? (
-        <div className="flex flex-col items-center justify-center py-10 text-ink-soft gap-2.5">
-          <div className="size-5 border-2 border-line border-t-brass rounded-full animate-spin" />
+        <div className="flex flex-col items-center justify-center py-10 text-slate-500 gap-2.5">
+          <div className="size-5 border-2 border-slate-200 border-t-[#0F172A] rounded-full animate-spin" />
           <p className="text-xs">Searching UniSchedule…</p>
         </div>
       ) : error ? (

@@ -67,7 +67,7 @@ function FootprintPreview({ day, start, length, periods, overlaps }) {
                 hit
                   ? occupied
                     ? "border-signal/60 bg-signal-tint font-semibold text-signal"
-                    : "border-brass bg-brass/25 font-semibold text-ink"
+                    : "border-[#0F172A] bg-slate-100 font-semibold text-[#0F172A]"
                   : "border-line bg-muted/40 text-muted-foreground"
               )}
             >
@@ -332,7 +332,7 @@ export function MoveDialog({ cls, days, periods, rooms, classes, open, onOpenCha
               </p>
             ) : null}
             {revalidateHint ? (
-              <p className="text-xs font-medium text-brass-dark" role="status">
+              <p className="text-xs font-medium text-amber-800" role="status">
                 Destination changed — the previous validation no longer applies. Choose Validate Move again.
               </p>
             ) : null}

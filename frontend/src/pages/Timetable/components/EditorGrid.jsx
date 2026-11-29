@@ -29,11 +29,11 @@ export function EditorLegend() {
         Specialization (backend moves only as a cohort)
       </span>
       <span className="inline-flex items-center gap-1.5">
-        <span className="inline-block size-3 rounded-[3px] border-2 border-brass bg-transparent" aria-hidden="true" />
+        <span className="inline-block size-3 rounded-[3px] border-2 border-[#0F172A] bg-transparent" aria-hidden="true" />
         Selected
       </span>
       <span className="inline-flex items-center gap-1.5">
-        <span className="inline-block size-3 rounded-[3px] bg-brass/30" aria-hidden="true" />
+        <span className="inline-block size-3 rounded-[3px] bg-slate-200" aria-hidden="true" />
         Destination footprint
       </span>
     </div>
@@ -81,7 +81,7 @@ function ClassCardButton({ cls, periods, selected, onSelect }) {
         cls.session_type === "practical"
           ? "border-sage/40 bg-sage-tint/40 hover:bg-sage-tint"
           : "border-steel/30 bg-steel-tint/40 hover:bg-steel-tint",
-        selected && "border-brass ring-2 ring-brass",
+        selected && "border-[#0F172A] ring-2 ring-[#0F172A]",
         locked && "border-dashed opacity-90"
       )}
     >
@@ -159,7 +159,7 @@ export function EditorGrid({ days, periods, classes, selectedId, onSelect, today
               aria-label={isToday ? `${day} (today)` : day}
               className={cn(
                 "bg-muted px-2 py-2 text-center text-xs font-semibold text-ink",
-                isToday && "bg-brass/25"
+                isToday && "bg-slate-200/70"
               )}
             >
               {day}
@@ -193,7 +193,7 @@ export function EditorGrid({ days, periods, classes, selectedId, onSelect, today
                 key={key}
                 role="gridcell"
                 aria-label={`${day} period ${period}${cards.length === 0 ? ": no class starts here" : `: ${cards.length} class${cards.length === 1 ? "" : "es"}`}`}
-                className={cn("min-h-[5rem] space-y-1.5 bg-panel p-1.5", isDest && "bg-brass/15")}
+                className={cn("min-h-[5rem] space-y-1.5 bg-panel p-1.5", isDest && "bg-slate-100")}
               >
                 {cards.map((cls) => (
                   <ClassCardButton

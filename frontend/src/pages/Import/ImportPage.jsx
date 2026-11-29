@@ -30,16 +30,16 @@ function isCsvFile(file) {
 
 function DrawerInfoCard({ title, badge, children }) {
   return (
-    <div className="rounded-2xl border border-border/80 bg-muted/20 p-4 transition-colors hover:border-border">
+    <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-4 transition-colors hover:border-slate-300">
       <div className="flex items-center justify-between gap-2 mb-1.5">
-        <h4 className="text-sm font-semibold text-ink">{title}</h4>
+        <h4 className="text-sm font-semibold text-slate-900">{title}</h4>
         {badge ? (
-          <span className="rounded-full bg-brass/15 px-2.5 py-0.5 text-[11px] font-medium text-brass-dark">
+          <span className="rounded-md bg-slate-200/70 px-2 py-0.5 text-[11px] font-medium text-slate-700">
             {badge}
           </span>
         ) : null}
       </div>
-      <div className="text-xs text-muted-foreground leading-relaxed space-y-1.5">
+      <div className="text-xs text-slate-600 leading-relaxed space-y-1.5">
         {children}
       </div>
     </div>
@@ -55,9 +55,9 @@ function ImportInfoDrawer() {
         <Button
           variant="outline"
           size="sm"
-          className="rounded-full gap-2 px-3.5 py-1.5 text-xs font-medium border-[#dfe4ed] hover:border-brass/40 hover:bg-brass/5 text-ink shadow-2xs transition-all cursor-pointer"
+          className="rounded-md gap-2 px-3 py-1.5 text-xs font-medium border-slate-300 bg-white hover:bg-slate-50 text-slate-700 cursor-pointer"
         >
-          <div className="flex size-4 items-center justify-center rounded-full bg-brass/20 text-brass text-[10px] font-bold">
+          <div className="flex size-4 items-center justify-center rounded-full bg-slate-100 text-slate-700 text-[10px] font-bold">
             i
           </div>
           <span>Information</span>

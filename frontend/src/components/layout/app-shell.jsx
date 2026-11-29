@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { Link, Outlet } from "react-router";
-import { CalendarRange, Search } from "lucide-react";
+import { Search } from "lucide-react";
 
 import { AppSidebar } from "@/components/navigation/sidebar.jsx";
 import { UniversalSearchModal } from "@/components/navigation/UniversalSearchModal.jsx";
@@ -31,25 +31,24 @@ export function AppShell() {
 
   return (
     <SidebarProvider defaultOpen={true}>
-      <div className="flex min-h-svh w-full bg-paper">
+      <div className="flex min-h-svh w-full bg-[#F8FAFC]">
         {/* Official shadcn Sidebar with icon collapsible rail and mobile drawer support */}
         <AppSidebar onOpenSearch={() => setSearchOpen(true)} />
 
         {/* Content area that fluidly resizes when sidebar expands or collapses */}
-        <SidebarInset className="flex flex-1 flex-col bg-paper min-w-0">
+        <SidebarInset className="flex flex-1 flex-col bg-[#F8FAFC] min-w-0">
           {/* Top navigation bar with SidebarTrigger and Universal Search */}
-          <header className="sticky top-0 z-30 flex h-14 shrink-0 items-center justify-between border-b border-line bg-panel/95 px-4 backdrop-blur-sm transition-[width,height] ease-linear">
+          <header className="sticky top-0 z-30 flex h-14 shrink-0 items-center justify-between border-b border-slate-200 bg-white px-4 transition-[width,height] ease-linear">
             <div className="flex items-center gap-2">
               <SidebarTrigger
-                className="size-8 text-ink-soft hover:bg-black/5 hover:text-ink focus-visible:ring-2 focus-visible:ring-brass"
+                className="size-8 text-slate-600 hover:bg-slate-100 hover:text-slate-900 focus-visible:ring-2 focus-visible:ring-[#0F172A]/20"
                 aria-label="Toggle navigation sidebar"
               />
-              <div className="h-4 w-px bg-line/80 mx-1 md:hidden" aria-hidden="true" />
+              <div className="h-4 w-px bg-slate-200 mx-1 md:hidden" aria-hidden="true" />
               <Link
                 to="/"
-                className="flex items-center gap-2 font-display font-semibold text-ink no-underline md:hidden"
+                className="flex items-center font-display text-lg font-bold tracking-tight text-[#0F172A] no-underline md:hidden"
               >
-                <CalendarRange className="size-5 text-brass" aria-hidden="true" />
                 <span>UniSchedule</span>
               </Link>
             </div>
@@ -60,11 +59,11 @@ export function AppShell() {
                 size="sm"
                 onClick={() => setSearchOpen(true)}
                 aria-label="Open universal search (Ctrl+K)"
-                className="gap-2 border-line bg-white text-ink-soft hover:bg-neutral-50 hover:text-ink shadow-xs"
+                className="gap-2 border-slate-200 bg-white text-slate-600 hover:bg-slate-50 hover:text-slate-900"
               >
-                <Search className="size-3.5 text-ink-soft" aria-hidden="true" />
-                <span className="hidden sm:inline text-xs font-normal text-ink-soft">Search UniSchedule...</span>
-                <kbd className="hidden sm:inline-flex items-center rounded border border-line bg-muted px-1.5 py-0.5 text-[10px] font-mono text-ink-soft">
+                <Search className="size-3.5 text-slate-400" aria-hidden="true" />
+                <span className="hidden sm:inline text-xs font-normal text-slate-500">Search UniSchedule...</span>
+                <kbd className="hidden sm:inline-flex items-center rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-mono text-slate-500">
                   ⌘K
                 </kbd>
               </Button>

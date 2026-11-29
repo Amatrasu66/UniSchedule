@@ -34,8 +34,8 @@ export function Page({ title, subtitle, actions, breadcrumbs, children, classNam
 
       <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <h1 className="text-2xl font-semibold text-ink">{title}</h1>
-          {subtitle ? <p className="mt-1 text-sm text-muted-foreground">{subtitle}</p> : null}
+          <h1 className="font-display text-2xl font-semibold tracking-tight text-[#0F172A]">{title}</h1>
+          {subtitle ? <p className="mt-1 text-sm text-slate-500">{subtitle}</p> : null}
         </div>
         {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
       </div>
@@ -45,24 +45,25 @@ export function Page({ title, subtitle, actions, breadcrumbs, children, classNam
   );
 }
 
-/** Card-like content panel with the institutional left-rule accent. */
+/** Card-like content panel with a subtle left-rule accent. */
 export function Panel({ title, description, actions, accent = "ink", children, className }) {
   const accents = {
-    ink: "border-l-ink",
-    brass: "border-l-brass",
+    ink: "border-l-[#0F172A]",
+    brass: "border-l-[#0F172A]",
     steel: "border-l-steel",
     sage: "border-l-sage",
+    crimson: "border-l-red-700",
   };
   return (
-    <section className={cn("rounded-lg border border-line border-l-[3px] bg-panel p-5", accents[accent], className)}>
+    <section className={cn("rounded-lg border border-slate-200 border-l-[3px] bg-white p-5", accents[accent] || accents.ink, className)}>
       {title || description || actions ? (
         <div className="mb-4">
           <div className="flex flex-wrap items-start justify-between gap-2">
-            {title ? <h2 className="text-base font-semibold text-ink">{title}</h2> : null}
+            {title ? <h2 className="font-display text-base font-semibold text-[#0F172A]">{title}</h2> : null}
             {actions}
           </div>
-          {description ? <p className="mt-1 text-sm text-muted-foreground">{description}</p> : null}
-          <Separator className="mt-3" />
+          {description ? <p className="mt-1 text-sm text-slate-500">{description}</p> : null}
+          <Separator className="mt-3 bg-slate-200" />
         </div>
       ) : null}
       {children}

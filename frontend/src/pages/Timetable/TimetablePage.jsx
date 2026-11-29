@@ -214,7 +214,7 @@ export function TimetablePage() {
             to="/timetable/editor"
             className="flex items-center gap-3 rounded-lg border border-line bg-panel p-4 outline-none transition-colors hover:border-steel focus-visible:ring-2 focus-visible:ring-ring"
           >
-            <Pencil className="size-6 shrink-0 text-brass-dark" aria-hidden="true" />
+            <Pencil className="size-6 shrink-0 text-[#0F172A]" aria-hidden="true" />
             <span>
               <span className="block text-sm font-semibold text-ink">Edit the timetable</span>
               <span className="block text-sm text-muted-foreground">

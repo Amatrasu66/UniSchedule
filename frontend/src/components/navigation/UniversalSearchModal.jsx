@@ -376,9 +376,9 @@ export function UniversalSearchModal({ open, onOpenChange }) {
             className="w-full justify-center"
             classNames={{
               root: "w-full justify-center",
-              trigger: "bg-white text-ink shadow-lg ring-1 ring-line/80 hover:bg-white focus-visible:ring-2 focus-visible:ring-brass",
-              input: "text-ink placeholder:text-ink-soft/60 font-medium text-sm",
-              bubbleSurface: "bg-white text-ink shadow-lg ring-1 ring-line/80",
+              trigger: "bg-white text-slate-900 border border-slate-200 shadow-sm hover:bg-white focus-visible:ring-2 focus-visible:ring-[#0F172A]/20",
+              input: "text-slate-900 placeholder:text-slate-400 font-medium text-sm",
+              bubbleSurface: "bg-white text-slate-900 border border-slate-200 shadow-sm",
             }}
           />
         </div>

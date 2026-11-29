@@ -57,13 +57,13 @@ export function TimetableGrid({ periods, dayRows, labelledBy, today }) {
               role="rowheader"
               className={cn(
                 "sticky left-0 z-10 flex items-center gap-1.5 bg-steel-tint px-2 py-2 text-sm font-semibold text-ink",
-                isToday && "bg-brass/25"
+                isToday && "bg-slate-200/70"
               )}
               style={{ gridRow: `1 / span ${row.lanes.length}` }}
             >
               {row.day}
               {isToday ? (
-                <span className="rounded bg-brass px-1.5 py-0.5 text-[0.65rem] font-bold text-[#241A0C]">
+                <span className="rounded bg-[#0F172A] px-1.5 py-0.5 text-[0.65rem] font-semibold text-white">
                   Today
                 </span>
               ) : null}
