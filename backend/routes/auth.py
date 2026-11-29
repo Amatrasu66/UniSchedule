@@ -309,11 +309,17 @@ def api_admin_users_delete(user_id):
             )
 
     is_test_mode = bool(current_app.config.get("TESTING", False))
-    if not is_test_mode and os.environ.get("SUPABASE_URL") and os.environ.get("SUPABASE_SERVICE_ROLE_KEY"):
+    if not is_test_mode:
         try:
             delete_supabase_user(str(profile.id))
         except RuntimeError as exc:
             raise ApiError(str(exc), 502, code=error_contract.INTERNAL_ERROR)
+
+    for model in (Config, Faculty, TeachingAssignment, ScheduledClass, SolverRun):
+        if hasattr(model, "updated_by"):
+            model.query.filter_by(updated_by=str(profile.id)).update({"updated_by": None})
+        if hasattr(model, "started_by"):
+            model.query.filter_by(started_by=str(profile.id)).update({"started_by": None})
 
     db.session.delete(profile)
     db.session.commit()

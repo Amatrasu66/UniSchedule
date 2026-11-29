@@ -22,8 +22,6 @@ import {
   Carousel,
   CarouselContent,
   CarouselItem,
-  CarouselNext,
-  CarouselPrevious,
 } from "@/components/ui/carousel.jsx";
 import {
   DropdownMenu,
@@ -536,38 +534,34 @@ export function ImportPage() {
           </span>
         </div>
 
-        <div className="relative px-0 sm:px-10">
-          <Carousel setApi={setApi} opts={{ align: "start" }} className="w-full">
-            <CarouselContent>
-              <CarouselItem>
-                <ImportCard
-                  inputId="rooms-csv"
-                  title="Rooms CSV"
-                  description="Theory rooms and laboratory capacities. Existing rooms are updated in place."
-                  upload={importRoomsCsv}
-                  successTitle="Rooms import finished"
-                  sampleHref="/import/sample/rooms"
-                  sampleLabel="Download sample rooms CSV"
-                  invalidateOn={ROOMS_DOMAINS}
-                />
-              </CarouselItem>
-              <CarouselItem>
-                <ImportCard
-                  inputId="workload-csv"
-                  title="Workload CSV"
-                  description="Teaching assignments, sections, and faculty loads. Lab groups are generated automatically."
-                  upload={importWorkloadCsv}
-                  successTitle="Workload import finished"
-                  sampleHref="/import/sample/workload"
-                  sampleLabel="Download sample workload CSV"
-                  invalidateOn={IMPORT_WORKLOAD_DOMAINS}
-                />
-              </CarouselItem>
-            </CarouselContent>
-            <CarouselPrevious className="hidden sm:inline-flex" />
-            <CarouselNext className="hidden sm:inline-flex" />
-          </Carousel>
-        </div>
+        <Carousel setApi={setApi} opts={{ align: "start" }} className="w-full">
+          <CarouselContent>
+            <CarouselItem>
+              <ImportCard
+                inputId="rooms-csv"
+                title="Rooms CSV"
+                description="Theory rooms and laboratory capacities. Existing rooms are updated in place."
+                upload={importRoomsCsv}
+                successTitle="Rooms import finished"
+                sampleHref="/import/sample/rooms"
+                sampleLabel="Download sample rooms CSV"
+                invalidateOn={ROOMS_DOMAINS}
+              />
+            </CarouselItem>
+            <CarouselItem>
+              <ImportCard
+                inputId="workload-csv"
+                title="Workload CSV"
+                description="Teaching assignments, sections, and faculty loads. Lab groups are generated automatically."
+                upload={importWorkloadCsv}
+                successTitle="Workload import finished"
+                sampleHref="/import/sample/workload"
+                sampleLabel="Download sample workload CSV"
+                invalidateOn={IMPORT_WORKLOAD_DOMAINS}
+              />
+            </CarouselItem>
+          </CarouselContent>
+        </Carousel>
       </div>
     </Page>
   );

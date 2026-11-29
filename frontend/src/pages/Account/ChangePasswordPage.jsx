@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { Link } from "react-router";
 import { LoaderCircle } from "lucide-react";
 
 import { AuthLayout } from "@/components/auth/AuthLayout.jsx";
@@ -85,14 +84,8 @@ export function ChangePasswordPage() {
   }
 
   return (
-    <AuthLayout>
+    <AuthLayout alignTop>
       <div className="mb-7">
-        <Link
-          to="/"
-          className="mb-4 inline-flex items-center text-xs font-medium text-slate-600 underline underline-offset-4 hover:text-[#0F172A]"
-        >
-          ← Back to dashboard
-        </Link>
         <h1 className="font-display text-2xl font-semibold tracking-tight text-[#0F172A]">
           Change password
         </h1>

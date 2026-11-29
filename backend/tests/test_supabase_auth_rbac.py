@@ -16,6 +16,7 @@ class TestSupabaseAuthAndRBAC(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.app = Flask(__name__)
+        self.app.config["TESTING"] = True
         self.app.config["SQLALCHEMY_DATABASE_URI"] = "sqlite:///" + os.path.join(
             self.tmp.name, "rbac.db"
         )
@@ -278,6 +279,13 @@ class TestSupabaseAuthAndRBAC(unittest.TestCase):
                 {"deleted": True, "id": self.viewer_id},
             )
             self.assertIsNone(self.m.db.session.get(self.m.UserProfile, self.viewer_id))
+            list_after = self.client.get(
+                "/api/admin/users",
+                headers=self._auth_headers(self.admin_id),
+            )
+            self.assertEqual(list_after.status_code, 200)
+            remaining_ids = [u["id"] for u in list_after.get_json()["users"]]
+            self.assertNotIn(self.viewer_id, remaining_ids)
 
             # Promote coord to second active admin, then delete them; last admin check
             second_admin = self.m.UserProfile(

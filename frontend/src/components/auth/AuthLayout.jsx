@@ -5,10 +5,14 @@
  * clean UniSchedule wordmark panel on the right (no icon, no crossing divider).
  * Mobile (< 1024px): compact wordmark stacked above the form.
  */
-export function AuthLayout({ children }) {
+export function AuthLayout({ children, alignTop = false }) {
   return (
     <div className="min-h-screen min-h-svh grid grid-cols-1 lg:grid-cols-2 bg-white text-slate-900 font-sans selection:bg-[#14213D]/15 selection:text-[#0F172A]">
-      <main className="flex flex-col justify-center bg-white px-6 py-12">
+      <main
+        className={`flex flex-col bg-white px-6 ${
+          alignTop ? "justify-start pt-14 pb-12 lg:pt-20" : "justify-center py-12"
+        }`}
+      >
         <div className="w-full max-w-[380px] mx-auto">
           <div className="mb-8 lg:hidden">
             <span className="font-display text-2xl font-bold tracking-tight text-[#0F172A]">

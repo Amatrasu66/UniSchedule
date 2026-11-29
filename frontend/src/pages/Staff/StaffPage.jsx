@@ -130,11 +130,13 @@ export function StaffPage() {
     setIsDeleting(true);
     try {
       await deleteAdminUser(deleteTarget.id);
-      setUsers((prev) => prev.filter((u) => u.id !== deleteTarget.id));
       toast.success(`Deleted ${deleteTarget.email}.`);
       setDeleteTarget(null);
+      await loadUsers();
     } catch (err) {
-      toast.error(err?.message || "Could not delete user.");
+      const msg = err?.message || "Could not delete user.";
+      setError(msg);
+      toast.error(msg);
     } finally {
       setIsDeleting(false);
     }

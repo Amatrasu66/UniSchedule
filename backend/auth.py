@@ -246,7 +246,9 @@ def delete_supabase_user(user_id: str) -> None:
     base = _supabase_url()
     service_key = (os.environ.get("SUPABASE_SERVICE_ROLE_KEY") or "").strip()
     if not base or not service_key:
-        return
+        raise RuntimeError(
+            "SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY must be configured to delete users."
+        )
 
     url = f"{base}/auth/v1/admin/users/{user_id}"
     req = urllib.request.Request(

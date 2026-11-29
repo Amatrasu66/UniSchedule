@@ -19,7 +19,7 @@ export function SearchResultsList({
   return (
     <div
       ref={resultsListRef}
-      className="w-full bg-white border border-slate-200 rounded-lg p-3 shadow-sm max-h-[62vh] overflow-y-auto text-slate-900"
+      className="w-full bg-white border border-slate-200 rounded-lg p-3 shadow-sm max-h-[62vh] overflow-y-auto no-scrollbar text-slate-900"
     >
       {isLoading && !dataCache ? (
         <div className="flex flex-col items-center justify-center py-10 text-slate-500 gap-2.5">
