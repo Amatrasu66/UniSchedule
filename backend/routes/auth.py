@@ -82,6 +82,7 @@ def api_logout():
 
 
 @auth_bp.route("/me", methods=["GET"])
+@auth_bp.route("/auth/me", methods=["GET"])
 @require_role("admin", "coordinator", "viewer")
 def api_me():
     user = g.current_user
@@ -203,6 +204,65 @@ def api_staff_update_status(user_id):
         raise ApiError("You cannot deactivate your own account.", 422,
                        {"is_active": "Cannot deactivate self."})
     profile.is_active = data["is_active"]
+    db.session.commit()
+    return jsonify({"ok": True, "user": _staff_json(profile)})
+
+
+@auth_bp.route("/admin/users", methods=["GET"])
+@require_role("admin")
+def api_admin_users_list():
+    profiles = (
+        UserProfile.query
+        .order_by(UserProfile.is_active.asc(), UserProfile.created_at.desc())
+        .all()
+    )
+    return jsonify({"users": [_staff_json(p) for p in profiles]})
+
+
+@auth_bp.route("/admin/users/<user_id>", methods=["PATCH"])
+@require_role("admin")
+def api_admin_users_update(user_id):
+    profile = db.session.get(UserProfile, str(user_id))
+    if profile is None:
+        raise ApiError("Staff user not found.", 404, code=error_contract.NOT_FOUND)
+
+    data = _data()
+    new_role = profile.role
+    new_active = bool(profile.is_active)
+
+    if "role" in data:
+        candidate_role = (data.get("role") or "").strip().lower()
+        if candidate_role not in VALID_ROLES:
+            raise ApiError(
+                f"Role must be one of: {', '.join(VALID_ROLES)}.",
+                422,
+                {"role": "Invalid role."},
+            )
+        new_role = candidate_role
+
+    if "is_active" in data:
+        if not isinstance(data.get("is_active"), bool):
+            raise ApiError(
+                "is_active boolean is required.",
+                422,
+                {"is_active": "Must be true or false."},
+            )
+        new_active = data["is_active"]
+
+    is_self = str(profile.id) == str(g.current_user.id)
+    was_active_admin = (profile.role == "admin" and bool(profile.is_active))
+    will_stay_active_admin = (new_role == "admin" and new_active)
+    if is_self and was_active_admin and not will_stay_active_admin:
+        active_admins = UserProfile.query.filter_by(role="admin", is_active=True).count()
+        if active_admins <= 1:
+            raise ApiError(
+                "Cannot deactivate or demote the last active administrator.",
+                422,
+                {"role": "Last active admin cannot lose admin access."},
+            )
+
+    profile.role = new_role
+    profile.is_active = new_active
     db.session.commit()
     return jsonify({"ok": True, "user": _staff_json(profile)})
 

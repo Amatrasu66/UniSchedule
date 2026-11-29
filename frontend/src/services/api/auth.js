@@ -42,3 +42,17 @@ export function changePassword({ currentPassword, newPassword, confirmPassword }
     confirm_password: confirmPassword,
   });
 }
+
+/** @returns {Promise<{users: UserProfile[]}>} */
+export function getAdminUsers() {
+  return api.get("/api/admin/users");
+}
+
+/**
+ * @param {string} userId
+ * @param {{role?: "admin"|"coordinator"|"viewer", is_active?: boolean}} payload
+ * @returns {Promise<{ok: boolean, user: UserProfile}>}
+ */
+export function updateAdminUser(userId, payload) {
+  return api.patch(`/api/admin/users/${userId}`, payload);
+}

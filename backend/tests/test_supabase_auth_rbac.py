@@ -72,18 +72,30 @@ class TestSupabaseAuthAndRBAC(unittest.TestCase):
         self.assertEqual(resp.status_code, 401)
         self.assertEqual(resp.get_json()["code"], "AUTH_REQUIRED")
 
-    def test_unprovisioned_user_returns_401(self):
+    def test_unprovisioned_user_auto_provisions_pending_and_returns_403(self):
         unknown_id = str(uuid.uuid4())
-        with self._mock_jwt(unknown_id):
+        with mock.patch(
+            "backend.auth.verify_supabase_jwt",
+            return_value={
+                "sub": unknown_id,
+                "aud": "authenticated",
+                "email": "pending@uni.edu",
+                "user_metadata": {"full_name": "Pending User"},
+            },
+        ):
             resp = self.client.get("/api/me", headers=self._auth_headers(unknown_id))
-        self.assertEqual(resp.status_code, 401)
-        self.assertEqual(resp.get_json()["code"], "AUTH_REQUIRED")
+        self.assertEqual(resp.status_code, 403)
+        self.assertEqual(resp.get_json()["code"], "ACCOUNT_PENDING_APPROVAL")
+        profile = self.m.db.session.get(self.m.UserProfile, unknown_id)
+        self.assertIsNotNone(profile)
+        self.assertFalse(profile.is_active)
+        self.assertEqual(profile.role, "viewer")
 
     def test_inactive_user_returns_403(self):
         with self._mock_jwt(self.inactive_id):
             resp = self.client.get("/api/me", headers=self._auth_headers(self.inactive_id))
         self.assertEqual(resp.status_code, 403)
-        self.assertEqual(resp.get_json()["code"], "ACCOUNT_DISABLED")
+        self.assertEqual(resp.get_json()["code"], "ACCOUNT_PENDING_APPROVAL")
 
     def test_viewer_read_only_boundaries(self):
         with self._mock_jwt(self.viewer_id):
@@ -170,3 +182,60 @@ class TestSupabaseAuthAndRBAC(unittest.TestCase):
                 headers=self._auth_headers(self.admin_id),
             )
             self.assertEqual(self_deact.status_code, 422)
+
+    def test_auth_me_and_non_admin_forbidden_on_admin_users(self):
+        # /api/auth/me alias returns current user profile
+        with self._mock_jwt(self.coord_id):
+            auth_me = self.client.get("/api/auth/me", headers=self._auth_headers(self.coord_id))
+            self.assertEqual(auth_me.status_code, 200)
+            self.assertEqual(auth_me.get_json()["role"], "coordinator")
+
+            # Non-admin cannot access /api/admin/users
+            forbidden_list = self.client.get(
+                "/api/admin/users", headers=self._auth_headers(self.coord_id)
+            )
+            self.assertEqual(forbidden_list.status_code, 403)
+
+            forbidden_patch = self.client.patch(
+                f"/api/admin/users/{self.inactive_id}",
+                json={"is_active": True, "role": "coordinator"},
+                headers=self._auth_headers(self.coord_id),
+            )
+            self.assertEqual(forbidden_patch.status_code, 403)
+
+    def test_admin_users_approval_flow(self):
+        # Admin lists users with pending/inactive first
+        with self._mock_jwt(self.admin_id):
+            list_resp = self.client.get(
+                "/api/admin/users", headers=self._auth_headers(self.admin_id)
+            )
+            self.assertEqual(list_resp.status_code, 200)
+            users = list_resp.get_json()["users"]
+            self.assertGreaterEqual(len(users), 4)
+            self.assertFalse(users[0]["is_active"])
+
+            # Last active admin cannot demote or deactivate self
+            demote_self = self.client.patch(
+                f"/api/admin/users/{self.admin_id}",
+                json={"role": "coordinator"},
+                headers=self._auth_headers(self.admin_id),
+            )
+            self.assertEqual(demote_self.status_code, 422)
+
+            deactivate_self = self.client.patch(
+                f"/api/admin/users/{self.admin_id}",
+                json={"is_active": False},
+                headers=self._auth_headers(self.admin_id),
+            )
+            self.assertEqual(deactivate_self.status_code, 422)
+
+            # Approve inactive user and assign coordinator role
+            approve_resp = self.client.patch(
+                f"/api/admin/users/{self.inactive_id}",
+                json={"role": "coordinator", "is_active": True},
+                headers=self._auth_headers(self.admin_id),
+            )
+            self.assertEqual(approve_resp.status_code, 200)
+            approved_user = approve_resp.get_json()["user"]
+            self.assertTrue(approved_user["is_active"])
+            self.assertEqual(approved_user["role"], "coordinator")

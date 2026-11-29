@@ -102,8 +102,8 @@ def resolve_authenticated_user():
     if getattr(g, "current_user", None) is not None:
         if not getattr(g.current_user, "is_active", True):
             return error_contract.error_response(
-                code=error_contract.ACCOUNT_DISABLED,
-                message="Your account has been deactivated.",
+                code=error_contract.ACCOUNT_PENDING_APPROVAL,
+                message="Your account is pending administrator approval.",
                 status=403,
             )
         return None
@@ -127,15 +127,22 @@ def resolve_authenticated_user():
             )
         profile = db.session.get(UserProfile, str(user_id))
         if profile is None:
-            return error_contract.error_response(
-                code=error_contract.AUTH_REQUIRED,
-                message="User profile is not provisioned for this institution.",
-                status=401,
+            meta = claims.get("user_metadata") or {}
+            email = (claims.get("email") or "").strip().lower() or f"{user_id}@pending.local"
+            full_name = (meta.get("full_name") or "").strip() if isinstance(meta, dict) else ""
+            profile = UserProfile(
+                id=str(user_id),
+                email=email,
+                full_name=full_name,
+                role="viewer",
+                is_active=False,
             )
+            db.session.add(profile)
+            db.session.commit()
         if not profile.is_active:
             return error_contract.error_response(
-                code=error_contract.ACCOUNT_DISABLED,
-                message="Your account has been deactivated.",
+                code=error_contract.ACCOUNT_PENDING_APPROVAL,
+                message="Your account is pending administrator approval.",
                 status=403,
             )
         g.current_user = AuthenticatedUser(

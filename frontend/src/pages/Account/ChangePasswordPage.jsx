@@ -1,9 +1,8 @@
 import { useState } from "react";
-import { Eye, EyeOff } from "lucide-react";
 
+import { PasswordInput } from "@/components/auth/PasswordInput.jsx";
 import { Page, Panel } from "@/components/layout/page.jsx";
 import { Button } from "@/components/ui/button.jsx";
-import { Input } from "@/components/ui/input.jsx";
 import { Label } from "@/components/ui/label.jsx";
 import { FieldError, MutationFailure } from "@/components/feedback/mutation.jsx";
 import { useAuth } from "@/hooks/use-auth.js";
@@ -12,14 +11,13 @@ import { useToast } from "@/hooks/use-toast.js";
 import { isSupabaseConfigured, supabase } from "@/lib/supabase.js";
 import { changePassword } from "@/services/api/auth.js";
 
-function PasswordField({ id, label, help, value, onChange, fieldError, disabled, show, onToggleShow }) {
+function PasswordField({ id, label, help, value, onChange, fieldError, disabled }) {
   return (
     <div>
       <Label htmlFor={id}>{label}</Label>
-      <div className="relative mt-1.5">
-        <Input
+      <div className="mt-1.5">
+        <PasswordInput
           id={id}
-          type={show ? "text" : "password"}
           required
           minLength={8}
           autoComplete={id === "current_password" ? "current-password" : "new-password"}
@@ -27,20 +25,9 @@ function PasswordField({ id, label, help, value, onChange, fieldError, disabled,
           onChange={(e) => onChange(e.target.value)}
           disabled={disabled}
           aria-describedby={fieldError ? `${id}-error` : undefined}
-          className="pr-10"
+          showLabel={`Show ${label.toLowerCase()}`}
+          hideLabel={`Hide ${label.toLowerCase()}`}
         />
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          onClick={onToggleShow}
-          disabled={disabled}
-          aria-label={show ? `Hide ${label.toLowerCase()}` : `Show ${label.toLowerCase()}`}
-          aria-pressed={show}
-          className="absolute top-1/2 right-1 h-7 w-7 -translate-y-1/2"
-        >
-          {show ? <EyeOff aria-hidden="true" /> : <Eye aria-hidden="true" />}
-        </Button>
       </div>
       {help ? <p className="mt-1 text-xs text-muted-foreground">{help}</p> : null}
       <FieldError id={`${id}-error`} message={fieldError} />
@@ -78,9 +65,6 @@ export function ChangePasswordPage() {
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
-  const [showCurrent, setShowCurrent] = useState(false);
-  const [showNew, setShowNew] = useState(false);
-  const [showConfirm, setShowConfirm] = useState(false);
 
   async function handleSubmit(event) {
     event.preventDefault();
@@ -115,8 +99,6 @@ export function ChangePasswordPage() {
               onChange={setCurrentPassword}
               fieldError={fieldErrors.current_password}
               disabled={isSubmitting}
-              show={showCurrent}
-              onToggleShow={() => setShowCurrent((s) => !s)}
             />
             <PasswordField
               id="new_password"
@@ -126,8 +108,6 @@ export function ChangePasswordPage() {
               onChange={setNewPassword}
               fieldError={fieldErrors.new_password}
               disabled={isSubmitting}
-              show={showNew}
-              onToggleShow={() => setShowNew((s) => !s)}
             />
             <PasswordField
               id="confirm_password"
@@ -136,8 +116,6 @@ export function ChangePasswordPage() {
               onChange={setConfirmPassword}
               fieldError={fieldErrors.confirm_password}
               disabled={isSubmitting}
-              show={showConfirm}
-              onToggleShow={() => setShowConfirm((s) => !s)}
             />
             <Button type="submit" disabled={isSubmitting}>
               {isSubmitting ? "Changing…" : "Change Password"}

@@ -26,32 +26,52 @@ function normalizeProfile(data) {
  */
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
-  const [status, setStatus] = useState("loading"); // loading | in | out | error | forbidden
+  const [pendingEmail, setPendingEmail] = useState("");
+  const [status, setStatus] = useState("loading"); // loading | in | out | pending | error
   const [authError, setAuthError] = useState("");
 
   const hydrateFromBackend = useCallback(async () => {
     try {
       const data = await apiMe();
       setUser(normalizeProfile(data));
+      setPendingEmail("");
       setAuthError("");
       setStatus("in");
-      return true;
+      return "in";
     } catch (err) {
       if (err instanceof ApiError && err.isAuth) {
         setUser(null);
+        setPendingEmail("");
         setAuthError("");
         setStatus("out");
-        return false;
+        return "out";
       }
       if (err instanceof ApiError && err.isForbidden) {
+        if (err.code === "ACCOUNT_PENDING_APPROVAL") {
+          let email = "";
+          if (supabase) {
+            try {
+              const { data } = await supabase.auth.getSession();
+              email = data?.session?.user?.email || "";
+            } catch {
+              email = "";
+            }
+          }
+          setUser(null);
+          setPendingEmail(email);
+          setAuthError("");
+          setStatus("pending");
+          return "pending";
+        }
         if (supabase) await supabase.auth.signOut().catch(() => {});
         setUser(null);
+        setPendingEmail("");
         setAuthError(err.message || "Your account is inactive or not authorized.");
         setStatus("out");
-        return false;
+        return "out";
       }
       setStatus("error");
-      return false;
+      return "error";
     }
   }, []);
 
@@ -64,6 +84,7 @@ export function AuthProvider({ children }) {
         if (cancelled) return;
         if (!data?.session) {
           setUser(null);
+          setPendingEmail("");
           setStatus("out");
           return;
         }
@@ -85,6 +106,7 @@ export function AuthProvider({ children }) {
       if (cancelled) return;
       if (event === "SIGNED_OUT" || !session) {
         setUser(null);
+        setPendingEmail("");
         setStatus("out");
       } else if (event === "SIGNED_IN" || event === "TOKEN_REFRESHED" || event === "USER_UPDATED") {
         hydrateFromBackend();
@@ -107,18 +129,19 @@ export function AuthProvider({ children }) {
       if (error) {
         throw new Error(error.message || "Incorrect email or password.");
       }
-      const data = await apiMe();
-      const profile = normalizeProfile(data);
-      setUser(profile);
-      setStatus("in");
-      return { ...data, redirect: next || "/" };
+      const outcome = await hydrateFromBackend();
+      if (outcome === "pending") {
+        return { pending: true, redirect: "/pending-approval" };
+      }
+      return { ok: true, redirect: next || "/" };
     }
 
     const data = await apiLogin(identifier, password, next);
     setUser(normalizeProfile(data));
+    setPendingEmail("");
     setStatus("in");
     return data;
-  }, []);
+  }, [hydrateFromBackend]);
 
   const logout = useCallback(async () => {
     try {
@@ -129,6 +152,7 @@ export function AuthProvider({ children }) {
       }
     } finally {
       setUser(null);
+      setPendingEmail("");
       setAuthError("");
       setStatus("out");
     }
@@ -137,6 +161,7 @@ export function AuthProvider({ children }) {
   const role = user?.role || "viewer";
   const value = {
     user,
+    pendingEmail,
     role,
     isAdmin: role === "admin",
     canEdit: role === "admin" || role === "coordinator",
@@ -152,7 +177,7 @@ export function AuthProvider({ children }) {
 }
 
 /**
- * Route guard: signed-out users go to /login with ?next= preserved.
+ * Route guard: signed-out users go to /login; pending-approval users go to /pending-approval.
  */
 export function RequireAuth({ children }) {
   const { status } = useAuth();
@@ -178,6 +203,10 @@ export function RequireAuth({ children }) {
         </p>
       </div>
     );
+  }
+
+  if (status === "pending") {
+    return <Navigate to="/pending-approval" replace />;
   }
 
   if (status !== "in") {
