@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from functools import wraps
 import json
 import os
+import sys
 import time
 import urllib.error
 import urllib.request
@@ -86,10 +87,11 @@ def verify_supabase_jwt(token: str) -> dict:
 
 
 def extract_bearer_token() -> str | None:
-    auth_header = request.headers.get("Authorization") or ""
-    if not auth_header.startswith("Bearer "):
+    auth_header = (request.headers.get("Authorization") or "").strip()
+    parts = auth_header.split(None, 1)
+    if len(parts) != 2 or parts[0].lower() != "bearer":
         return None
-    token = auth_header[7:].strip()
+    token = parts[1].strip()
     return token or None
 
 
@@ -112,7 +114,12 @@ def resolve_authenticated_user():
     if token is not None:
         try:
             claims = verify_supabase_jwt(token)
-        except Exception:
+        except Exception as exc:
+            print(
+                f"[auth] JWT verification failed ({type(exc).__name__}): {exc}",
+                file=sys.stderr,
+                flush=True,
+            )
             return error_contract.error_response(
                 code=error_contract.AUTH_REQUIRED,
                 message="Invalid or expired authentication token.",
@@ -211,12 +218,31 @@ def require_role(*allowed_roles):
     return decorator
 
 
+def _supabase_secret_key() -> str:
+    return (
+        os.getenv("SUPABASE_SECRET_KEY")
+        or os.getenv("SUPABASE_SERVICE_ROLE_KEY")
+        or ""
+    ).strip()
+
+
+def _supabase_admin_headers(admin_key: str, content_type: str | None = None) -> dict:
+    headers = {"apikey": admin_key}
+    if not admin_key.startswith("sb_secret_"):
+        headers["Authorization"] = f"Bearer {admin_key}"
+    if content_type:
+        headers["Content-Type"] = content_type
+    return headers
+
+
 def invite_supabase_user(email: str, full_name: str = "") -> dict:
-    """Invite a staff user via Supabase Admin API using SUPABASE_SERVICE_ROLE_KEY."""
+    """Invite a staff user via Supabase Admin API using SUPABASE_SECRET_KEY."""
     base = _supabase_url()
-    service_key = (os.environ.get("SUPABASE_SERVICE_ROLE_KEY") or "").strip()
-    if not base or not service_key:
-        raise RuntimeError("SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY must be configured.")
+    admin_key = _supabase_secret_key()
+    if not base or not admin_key:
+        raise RuntimeError(
+            "SUPABASE_URL and SUPABASE_SECRET_KEY must be configured."
+        )
 
     url = f"{base}/auth/v1/admin/invite"
     body = json.dumps({
@@ -227,11 +253,7 @@ def invite_supabase_user(email: str, full_name: str = "") -> dict:
         url,
         data=body,
         method="POST",
-        headers={
-            "Content-Type": "application/json",
-            "apikey": service_key,
-            "Authorization": f"Bearer {service_key}",
-        },
+        headers=_supabase_admin_headers(admin_key, content_type="application/json"),
     )
     try:
         with urllib.request.urlopen(req, timeout=15) as resp:
@@ -244,20 +266,17 @@ def invite_supabase_user(email: str, full_name: str = "") -> dict:
 def delete_supabase_user(user_id: str) -> None:
     """Delete a user from Supabase Auth via Admin API (treats 404 as already deleted)."""
     base = _supabase_url()
-    service_key = (os.environ.get("SUPABASE_SERVICE_ROLE_KEY") or "").strip()
-    if not base or not service_key:
+    admin_key = _supabase_secret_key()
+    if not base or not admin_key:
         raise RuntimeError(
-            "SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY must be configured to delete users."
+            "SUPABASE_URL and SUPABASE_SECRET_KEY must be configured to delete users."
         )
 
     url = f"{base}/auth/v1/admin/users/{user_id}"
     req = urllib.request.Request(
         url,
         method="DELETE",
-        headers={
-            "apikey": service_key,
-            "Authorization": f"Bearer {service_key}",
-        },
+        headers=_supabase_admin_headers(admin_key),
     )
     try:
         with urllib.request.urlopen(req, timeout=15):

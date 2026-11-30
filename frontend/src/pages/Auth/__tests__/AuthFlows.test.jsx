@@ -291,4 +291,60 @@ describe("AuthProvider & RequireAuth", () => {
     );
     expect(el.textContent).not.toContain("Protected App");
   });
+
+  it("does not show deactivated message when /api/me returns 401 after sign-in", async () => {
+    vi.spyOn(supabaseLib, "isSupabaseConfigured").mockReturnValue(true);
+    vi.spyOn(supabaseLib.supabase.auth, "getSession").mockResolvedValue({
+      data: { session: null },
+      error: null,
+    });
+    vi.spyOn(supabaseLib.supabase.auth, "signInWithPassword").mockResolvedValue({
+      data: { user: { id: "u1" }, session: { access_token: "tok" } },
+      error: null,
+    });
+    vi.spyOn(authApi, "me").mockRejectedValue(
+      new ApiError("Invalid or expired authentication token.", {
+        status: 401,
+        payload: { code: "AUTH_REQUIRED" },
+      })
+    );
+
+    const el = mount(
+      <MemoryRouter initialEntries={["/login"]}>
+        <AuthProvider>
+          <Routes>
+            <Route path="/login" element={<LoginPage />} />
+            <Route path="/" element={<div>Protected App</div>} />
+          </Routes>
+        </AuthProvider>
+      </MemoryRouter>
+    );
+
+    await flush();
+
+    const emailInput = el.querySelector("#auth-email");
+    const passwordInput = el.querySelector("#auth-password");
+    const form = el.querySelector("form");
+
+    await act(async () => {
+      const setVal = (input, val) => {
+        const setter = Object.getOwnPropertyDescriptor(
+          window.HTMLInputElement.prototype,
+          "value"
+        ).set;
+        setter.call(input, val);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      };
+      setVal(emailInput, "admin@example.com");
+      setVal(passwordInput, "correct-password");
+    });
+
+    await act(async () => {
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    await flush();
+
+    expect(el.textContent).toContain("Invalid or expired authentication token.");
+    expect(el.textContent).not.toContain("This account has been deactivated");
+  });
 });

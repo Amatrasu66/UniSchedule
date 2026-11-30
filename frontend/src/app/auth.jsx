@@ -35,13 +35,16 @@ export function AuthProvider({ children }) {
       setUser(normalizeProfile(data));
       setAuthError("");
       setStatus("in");
-      return "in";
+      return { status: "in", error: "" };
     } catch (err) {
       if (err instanceof ApiError && err.isAuth) {
         setUser(null);
         setAuthError("");
         setStatus("out");
-        return "out";
+        return {
+          status: "out",
+          error: err.message || "Session verification failed. Please try again.",
+        };
       }
       if (err instanceof ApiError && err.isForbidden) {
         if (supabase) await supabase.auth.signOut().catch(() => {});
@@ -52,10 +55,14 @@ export function AuthProvider({ children }) {
             : err.message || "Your account is inactive or not authorized.";
         setAuthError(message);
         setStatus("out");
-        return "out";
+        return { status: "out", error: message };
       }
+      const message =
+        err instanceof Error && err.message
+          ? err.message
+          : "Session verification failed. Please try again.";
       setStatus("error");
-      return "error";
+      return { status: "error", error: message };
     }
   }, []);
 
@@ -67,7 +74,7 @@ export function AuthProvider({ children }) {
         if (!cancelled) {
           setUser(null);
           setAuthError(
-            "Authentication is not configured. Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY."
+            "Authentication is not configured. Set VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY."
           );
           setStatus("out");
         }
@@ -112,7 +119,7 @@ export function AuthProvider({ children }) {
     setAuthError("");
     if (!isSupabaseConfigured()) {
       throw new Error(
-        "Authentication is not configured. Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY."
+        "Authentication is not configured. Set VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY."
       );
     }
     const { error } = await supabase.auth.signInWithPassword({
@@ -123,8 +130,8 @@ export function AuthProvider({ children }) {
       throw new Error(error.message || "Incorrect email or password.");
     }
     const outcome = await hydrateFromBackend();
-    if (outcome !== "in") {
-      throw new Error("This account has been deactivated. Contact an administrator.");
+    if (outcome.status !== "in") {
+      throw new Error(outcome.error || "Session verification failed. Please try again.");
     }
     return { ok: true, redirect: next || "/" };
   }, [hydrateFromBackend]);
