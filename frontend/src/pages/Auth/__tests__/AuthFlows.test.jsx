@@ -190,9 +190,74 @@ describe("SignUpPage", () => {
   });
 });
 
-describe("AuthProvider deactivated account handling", () => {
-  it("redirects to /login and surfaces deactivated message on 403 ACCOUNT_DEACTIVATED", async () => {
+describe("AuthProvider & RequireAuth", () => {
+  it("redirects / to /login with configuration error when Supabase env vars are missing", async () => {
     vi.spyOn(supabaseLib, "isSupabaseConfigured").mockReturnValue(false);
+
+    const el = mount(
+      <MemoryRouter initialEntries={["/"]}>
+        <AuthProvider>
+          <Routes>
+            <Route
+              path="/"
+              element={
+                <RequireAuth>
+                  <div>Protected Dashboard</div>
+                </RequireAuth>
+              }
+            />
+            <Route path="/login" element={<LoginPage />} />
+          </Routes>
+        </AuthProvider>
+      </MemoryRouter>
+    );
+
+    await flush();
+    await flush();
+
+    expect(el.textContent).toContain("Sign in");
+    expect(el.textContent).toContain("Authentication is not configured.");
+    expect(el.textContent).not.toContain("Protected Dashboard");
+  });
+
+  it("redirects /timetable to /login when unauthenticated", async () => {
+    vi.spyOn(supabaseLib, "isSupabaseConfigured").mockReturnValue(true);
+    vi.spyOn(supabaseLib.supabase.auth, "getSession").mockResolvedValue({
+      data: { session: null },
+      error: null,
+    });
+
+    const el = mount(
+      <MemoryRouter initialEntries={["/timetable"]}>
+        <AuthProvider>
+          <Routes>
+            <Route
+              path="/timetable"
+              element={
+                <RequireAuth>
+                  <div>Protected Timetable</div>
+                </RequireAuth>
+              }
+            />
+            <Route path="/login" element={<LoginPage />} />
+          </Routes>
+        </AuthProvider>
+      </MemoryRouter>
+    );
+
+    await flush();
+    await flush();
+
+    expect(el.textContent).toContain("Sign in");
+    expect(el.textContent).not.toContain("Protected Timetable");
+  });
+
+  it("redirects to /login and surfaces deactivated message on 403 ACCOUNT_DEACTIVATED", async () => {
+    vi.spyOn(supabaseLib, "isSupabaseConfigured").mockReturnValue(true);
+    vi.spyOn(supabaseLib.supabase.auth, "getSession").mockResolvedValue({
+      data: { session: { access_token: "tok" } },
+      error: null,
+    });
     vi.spyOn(authApi, "me").mockRejectedValue(
       new ApiError("This account has been deactivated. Contact an administrator.", {
         status: 403,

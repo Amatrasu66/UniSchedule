@@ -19,7 +19,7 @@ if not (
     if os.path.isfile(os.path.join(_ROOT_DIR, ".env")):
         load_dotenv(os.path.join(_ROOT_DIR, ".env"))
 
-from flask import Flask, request, send_file, abort
+from flask import Flask, jsonify, request, send_file, abort
 from flask_login import LoginManager
 
 from backend.models import db, init_db, Config, AdminUser
@@ -152,7 +152,7 @@ def create_app(testing=None, database_url=None):
         """Every backend route requires auth except login, OPTIONS, and static files."""
         if request.method == "OPTIONS":
             return ("", 204)
-        allowed = {"static", "serve_react", "api.api_login", "auth.api_login"}
+        allowed = {"static", "health_check", "serve_react", "api.api_login", "auth.api_login"}
         if request.endpoint in allowed:
             return None
         from backend.auth import resolve_authenticated_user
@@ -209,7 +209,12 @@ def create_app(testing=None, database_url=None):
                              mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
         abort(404)
 
-    @flask_app.route("/", defaults={"path": ""}, methods=["GET"])
+    @flask_app.route("/", methods=["GET"])
+    @flask_app.route("/health", methods=["GET"])
+    def health_check():
+        """Unauthenticated root and health check endpoints for deployment probes."""
+        return jsonify({"status": "ok", "service": "UniSchedule API"})
+
     @flask_app.route("/<path:path>", methods=["GET"])
     def serve_react(path):
         """Serve the React production build with SPA fallback."""
