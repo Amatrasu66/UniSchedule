@@ -55,6 +55,8 @@ export const INVALIDATION_DOMAINS = Object.freeze([
 
 /** domain -> Set<callback>. Module-level: one bus per SPA session. */
 const subscribers = new Map();
+/** Global listeners notified on every non-empty emission (e.g. SWR cache). */
+const globalSubscribers = new Set();
 
 function normalizeDomains(domains) {
   if (!Array.isArray(domains)) return [];
@@ -97,6 +99,14 @@ export function subscribeInvalidation(domains, callback) {
   };
 }
 
+export function subscribeAllInvalidations(callback) {
+  if (typeof callback !== "function") return () => {};
+  globalSubscribers.add(callback);
+  return () => {
+    globalSubscribers.delete(callback);
+  };
+}
+
 /**
  * Notify mounted subscribers of one or more changed domains. Each matching
  * subscriber callback runs exactly once per call (synchronously), receiving
@@ -113,6 +123,7 @@ export function emitInvalidation(domains) {
     for (const callback of set) toNotify.add(callback);
   }
   const frozen = Object.freeze([...list]);
+  for (const callback of globalSubscribers) callback(frozen);
   for (const callback of toNotify) callback(frozen);
 }
 

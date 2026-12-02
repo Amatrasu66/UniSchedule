@@ -16,11 +16,12 @@ from functools import wraps
 import json
 import os
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
 
-from flask import g, request
+from flask import current_app, g, request
 import jwt
 from jwt import PyJWKClient
 
@@ -31,6 +32,10 @@ VALID_ROLES = ("admin", "coordinator", "viewer")
 
 _JWKS_CACHE = {}
 _JWKS_TTL_SECONDS = 300
+
+_PROFILE_CACHE = {}
+_PROFILE_CACHE_LOCK = threading.Lock()
+_PROFILE_CACHE_TTL_SECONDS = 45.0
 
 
 @dataclass
@@ -71,6 +76,56 @@ def _get_jwk_client(jwks_url: str) -> PyJWKClient:
 def clear_jwks_cache():
     """Clear the in-memory JWKS cache (useful in tests)."""
     _JWKS_CACHE.clear()
+
+
+def _profile_cache_enabled() -> bool:
+    try:
+        if current_app.config.get("PROFILE_CACHE_IN_TESTS"):
+            return True
+        return not bool(current_app.config.get("TESTING", False))
+    except RuntimeError:
+        return True
+
+
+def invalidate_profile_cache(user_id: str | None = None) -> None:
+    """Evict a single user (or all users) from the short-TTL profile cache."""
+    with _PROFILE_CACHE_LOCK:
+        if user_id is None:
+            _PROFILE_CACHE.clear()
+        else:
+            _PROFILE_CACHE.pop(str(user_id), None)
+
+
+def clear_profile_cache() -> None:
+    """Clear the in-memory user profile cache."""
+    invalidate_profile_cache(None)
+
+
+def _get_cached_profile(user_id: str) -> dict | None:
+    if not _profile_cache_enabled():
+        return None
+    key = str(user_id)
+    now = time.monotonic()
+    with _PROFILE_CACHE_LOCK:
+        entry = _PROFILE_CACHE.get(key)
+        if not entry:
+            return None
+        expires_at, data = entry
+        if now >= expires_at:
+            _PROFILE_CACHE.pop(key, None)
+            return None
+        return dict(data)
+
+
+def _set_cached_profile(user_id: str, data: dict) -> None:
+    if not _profile_cache_enabled():
+        return
+    key = str(user_id)
+    with _PROFILE_CACHE_LOCK:
+        _PROFILE_CACHE[key] = (
+            time.monotonic() + _PROFILE_CACHE_TTL_SECONDS,
+            dict(data),
+        )
 
 
 def verify_supabase_jwt(token: str) -> dict:
@@ -125,39 +180,51 @@ def resolve_authenticated_user():
                 message="Invalid or expired authentication token.",
                 status=401,
             )
-        user_id = claims.get("sub")
-        if not user_id:
+        raw_user_id = claims.get("sub")
+        if not raw_user_id:
             return error_contract.error_response(
                 code=error_contract.AUTH_REQUIRED,
                 message="Token missing subject claim.",
                 status=401,
             )
-        profile = db.session.get(UserProfile, str(user_id))
-        if profile is None:
-            meta = claims.get("user_metadata") or {}
-            email = (claims.get("email") or "").strip().lower() or f"{user_id}@pending.local"
-            full_name = (meta.get("full_name") or "").strip() if isinstance(meta, dict) else ""
-            profile = UserProfile(
-                id=str(user_id),
-                email=email,
-                full_name=full_name,
-                role="viewer",
-                is_active=True,
-            )
-            db.session.add(profile)
-            db.session.commit()
-        if not profile.is_active:
+        user_id = str(raw_user_id)
+        cached = _get_cached_profile(user_id)
+        if cached is None:
+            profile = db.session.get(UserProfile, user_id)
+            if profile is None:
+                meta = claims.get("user_metadata") or {}
+                email = (claims.get("email") or "").strip().lower() or f"{user_id}@pending.local"
+                full_name = (meta.get("full_name") or "").strip() if isinstance(meta, dict) else ""
+                profile = UserProfile(
+                    id=user_id,
+                    email=email,
+                    full_name=full_name,
+                    role="viewer",
+                    is_active=True,
+                )
+                db.session.add(profile)
+                db.session.commit()
+            cached = {
+                "id": str(profile.id),
+                "email": profile.email,
+                "full_name": profile.full_name or profile.email,
+                "role": profile.role,
+                "is_active": bool(profile.is_active),
+            }
+            _set_cached_profile(user_id, cached)
+
+        if not cached["is_active"]:
             return error_contract.error_response(
                 code=error_contract.ACCOUNT_DEACTIVATED,
                 message="This account has been deactivated. Contact an administrator.",
                 status=403,
             )
         g.current_user = AuthenticatedUser(
-            id=str(profile.id),
-            email=profile.email,
-            full_name=profile.full_name or profile.email,
-            role=profile.role,
-            is_active=bool(profile.is_active),
+            id=cached["id"],
+            email=cached["email"],
+            full_name=cached["full_name"],
+            role=cached["role"],
+            is_active=cached["is_active"],
         )
         return None
 

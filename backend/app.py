@@ -1,3 +1,4 @@
+import gzip
 import os
 import secrets
 import sys
@@ -131,6 +132,8 @@ def create_app(testing=None, database_url=None):
     if db_url.startswith("postgresql"):
         flask_app.config["SQLALCHEMY_ENGINE_OPTIONS"] = {
             "pool_pre_ping": True,
+            "pool_size": 5,
+            "max_overflow": 5,
             "pool_recycle": 300,
         }
     flask_app.config["SECRET_KEY"] = os.environ.get("SECRET_KEY") or secrets.token_hex(32)
@@ -177,6 +180,37 @@ def create_app(testing=None, database_url=None):
             response.headers["Access-Control-Allow-Headers"] = "Authorization, Content-Type"
             response.headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, PATCH, DELETE, OPTIONS"
             response.headers["Access-Control-Allow-Credentials"] = "true"
+            response.headers["Access-Control-Max-Age"] = "86400"
+        return response
+
+    @flask_app.after_request
+    def compress_json_response(response):
+        """Gzip-compress large JSON responses when the client accepts gzip."""
+        if response.direct_passthrough or "Content-Encoding" in response.headers:
+            return response
+        if response.status_code < 200 or response.status_code >= 300:
+            return response
+        accept_encoding = (request.headers.get("Accept-Encoding") or "").lower()
+        if "gzip" not in accept_encoding:
+            return response
+        mimetype = (response.mimetype or "").lower()
+        if mimetype != "application/json" and not mimetype.endswith("+json"):
+            return response
+        data = response.get_data()
+        if len(data) <= 1024:
+            return response
+        compressed = gzip.compress(data, compresslevel=6)
+        if len(compressed) >= len(data):
+            return response
+        response.set_data(compressed)
+        response.headers["Content-Encoding"] = "gzip"
+        response.headers["Content-Length"] = str(len(compressed))
+        existing_vary = response.headers.get("Vary")
+        if existing_vary:
+            if "Accept-Encoding" not in existing_vary:
+                response.headers["Vary"] = f"{existing_vary}, Accept-Encoding"
+        else:
+            response.headers["Vary"] = "Accept-Encoding"
         return response
 
     @flask_app.route("/import/sample/<kind>")

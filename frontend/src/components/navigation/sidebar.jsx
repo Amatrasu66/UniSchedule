@@ -1,8 +1,22 @@
+import { useCallback, useEffect, useRef } from "react";
 import { Link, NavLink, useNavigate } from "react-router";
 import { CircleUserRound, Search } from "lucide-react";
 
 import { useAuth } from "@/hooks/use-auth.js";
+import { prefetchApi } from "@/hooks/use-api.js";
 import { NAV_GROUPS } from "@/components/navigation/nav-config.js";
+import { getAssignments } from "@/services/api/assignments.js";
+import { getAdminUsers } from "@/services/api/auth.js";
+import { getConfig } from "@/services/api/config.js";
+import { getDashboard } from "@/services/api/dashboard.js";
+import { getEnrollments } from "@/services/api/enrollments.js";
+import { getFaculty } from "@/services/api/faculty.js";
+import { getLockedBlocks } from "@/services/api/lockedBlocks.js";
+import { getOverview } from "@/services/api/overview.js";
+import { getPrograms } from "@/services/api/programs.js";
+import { getRooms } from "@/services/api/rooms.js";
+import { getSubjects } from "@/services/api/subjects.js";
+import { getTimetableHome } from "@/services/api/timetable.js";
 import {
   Sidebar,
   SidebarContent,
@@ -20,6 +34,21 @@ import {
 import { useSidebar } from "@/hooks/use-sidebar.js";
 import { cn } from "@/lib/utils.js";
 
+const ROUTE_PREFETCHERS = {
+  "/": { fetcher: getDashboard, domains: ["dashboard"] },
+  "/rooms": { fetcher: getRooms, domains: ["rooms"] },
+  "/faculty": { fetcher: getFaculty, domains: ["faculty"] },
+  "/programs": { fetcher: getPrograms, domains: ["programs"] },
+  "/enrollments": { fetcher: getEnrollments, domains: ["enrollments"] },
+  "/subjects": { fetcher: getSubjects, domains: ["subjects"] },
+  "/assignments": { fetcher: getAssignments, domains: ["assignments"] },
+  "/overview": { fetcher: getOverview, domains: ["overview"] },
+  "/timetable": { fetcher: getTimetableHome, domains: ["schedule"] },
+  "/timetable/locked-blocks": { fetcher: getLockedBlocks, domains: ["lockedBlocks"] },
+  "/config": { fetcher: getConfig, domains: ["config"] },
+  "/staff": { fetcher: getAdminUsers, domains: [] },
+};
+
 /**
  * UniSchedule official shadcn Sidebar integration.
  * Light-mode editorial sidebar (#F8FAFC) matching the login surface.
@@ -28,6 +57,33 @@ export function AppSidebar({ onOpenSearch }) {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const { setOpenMobile } = useSidebar();
+  const prefetchTimerRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      if (prefetchTimerRef.current) {
+        clearTimeout(prefetchTimerRef.current);
+      }
+    };
+  }, []);
+
+  const schedulePrefetch = useCallback((route) => {
+    const entry = ROUTE_PREFETCHERS[route];
+    if (!entry) return;
+    if (prefetchTimerRef.current) {
+      clearTimeout(prefetchTimerRef.current);
+    }
+    prefetchTimerRef.current = setTimeout(() => {
+      prefetchApi(route, entry.fetcher, entry.domains);
+    }, 60);
+  }, []);
+
+  const cancelPrefetch = useCallback(() => {
+    if (prefetchTimerRef.current) {
+      clearTimeout(prefetchTimerRef.current);
+      prefetchTimerRef.current = null;
+    }
+  }, []);
 
   const handleLogout = async () => {
     setOpenMobile(false);
@@ -50,6 +106,9 @@ export function AppSidebar({ onOpenSearch }) {
               <Link
                 to="/"
                 onClick={() => setOpenMobile(false)}
+                onMouseEnter={() => schedulePrefetch("/")}
+                onMouseLeave={cancelPrefetch}
+                onFocus={() => schedulePrefetch("/")}
                 className="flex items-center px-1 no-underline outline-none focus-visible:ring-2 focus-visible:ring-[#0F172A]/20 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0"
               >
                 <span className="hidden font-display text-lg font-bold text-[#0F172A] group-data-[collapsible=icon]:inline">
@@ -144,6 +203,9 @@ export function AppSidebar({ onOpenSearch }) {
                           to={item.to}
                           end={item.end}
                           onClick={() => setOpenMobile(false)}
+                          onMouseEnter={() => schedulePrefetch(item.to)}
+                          onMouseLeave={cancelPrefetch}
+                          onFocus={() => schedulePrefetch(item.to)}
                           className={({ isActive }) =>
                             cn(
                               "w-full block no-underline group-data-[collapsible=icon]:flex group-data-[collapsible=icon]:justify-center",

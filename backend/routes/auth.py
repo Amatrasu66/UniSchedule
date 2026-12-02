@@ -4,7 +4,7 @@ from sqlalchemy import func
 
 from backend import errors as error_contract
 from backend import api_routes as api_facade
-from backend.auth import VALID_ROLES, require_role
+from backend.auth import VALID_ROLES, invalidate_profile_cache, require_role
 from backend.helpers import StaleVersionError, parse_uuid_or_none
 from backend.models import (
     AdminUser,
@@ -201,6 +201,7 @@ def api_staff_update_role(user_id):
                        {"role": "Invalid role."})
     profile.role = role
     db.session.commit()
+    invalidate_profile_cache(profile.id)
     return jsonify({"ok": True, "user": _staff_json(profile)})
 
 
@@ -219,6 +220,7 @@ def api_staff_update_status(user_id):
                        {"is_active": "Cannot deactivate self."})
     profile.is_active = data["is_active"]
     db.session.commit()
+    invalidate_profile_cache(profile.id)
     return jsonify({"ok": True, "user": _staff_json(profile)})
 
 
@@ -278,6 +280,7 @@ def api_admin_users_update(user_id):
     profile.role = new_role
     profile.is_active = new_active
     db.session.commit()
+    invalidate_profile_cache(profile.id)
     return jsonify({"ok": True, "user": _staff_json(profile)})
 
 
@@ -323,5 +326,6 @@ def api_admin_users_delete(user_id):
 
     db.session.delete(profile)
     db.session.commit()
+    invalidate_profile_cache(user_id)
     return jsonify({"deleted": True, "id": str(user_id)})
 

@@ -3,6 +3,7 @@ import { Navigate } from "react-router";
 import { LoaderCircle } from "lucide-react";
 
 import { logout as apiLogout, me as apiMe } from "@/services/api/auth.js";
+import { clearApiCache } from "@/hooks/use-api.js";
 import { ApiError } from "@/services/api/client.js";
 import { isSupabaseConfigured, supabase } from "@/lib/supabase.js";
 import { AuthContext, useAuth } from "@/hooks/use-auth.js";
@@ -144,6 +145,7 @@ export function AuthProvider({ children }) {
         await apiLogout();
       }
     } finally {
+      clearApiCache();
       setUser(null);
       setAuthError("");
       setStatus("out");

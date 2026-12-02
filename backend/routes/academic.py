@@ -1,6 +1,7 @@
 """Domain routes: academic."""
 from flask import Blueprint, g, jsonify, request
 from sqlalchemy import func
+from sqlalchemy.orm import joinedload
 
 from backend import errors as error_contract
 from backend.auth import VALID_ROLES, invite_supabase_user, require_role
@@ -159,8 +160,10 @@ def api_section_preferred_room(sid):
 @academic_bp.route("/subjects", methods=["GET"])
 @require_role("admin", "coordinator", "viewer")
 def api_subjects():
-    subjects = Subject.query.all()
-    enrollments = Enrollment.query.all()
+    subjects = Subject.query.options(
+        joinedload(Subject.enrollment).joinedload(Enrollment.program)
+    ).all()
+    enrollments = Enrollment.query.options(joinedload(Enrollment.program)).all()
     return jsonify({
         "subjects": [{"id": s.id, "code": s.code, "name": s.name,
                       "enrollment_id": s.enrollment_id,
@@ -180,9 +183,16 @@ def api_subjects():
 @academic_bp.route("/assignments", methods=["GET"])
 @require_role("admin", "coordinator", "viewer")
 def api_assignments():
-    assignments = TeachingAssignment.query.all()
+    assignments = TeachingAssignment.query.options(
+        joinedload(TeachingAssignment.faculty),
+        joinedload(TeachingAssignment.subject),
+        joinedload(TeachingAssignment.section),
+        joinedload(TeachingAssignment.lab_group),
+    ).all()
     faculty = Faculty.query.order_by(Faculty.name).all()
-    subjects = Subject.query.all()
+    subjects = Subject.query.options(
+        joinedload(Subject.enrollment).joinedload(Enrollment.program)
+    ).all()
     sections = Section.query.all()
     lab_groups = LabGroup.query.all()
     loads = _faculty_load_map()
@@ -222,7 +232,20 @@ def api_assignments():
 @academic_bp.route("/overview", methods=["GET"])
 @require_role("admin", "coordinator", "viewer")
 def api_overview():
-    enrollments = Enrollment.query.all()
+    enrollments = Enrollment.query.options(joinedload(Enrollment.program)).all()
+    sections_by_eid = {}
+    for s in Section.query.all():
+        sections_by_eid.setdefault(s.enrollment_id, []).append(s)
+    lab_groups_by_sid = {}
+    for lg in LabGroup.query.all():
+        lab_groups_by_sid.setdefault(lg.section_id, []).append(lg)
+    assignments_by_fid = {}
+    for a in TeachingAssignment.query.options(
+        joinedload(TeachingAssignment.subject),
+        joinedload(TeachingAssignment.section),
+        joinedload(TeachingAssignment.lab_group),
+    ).all():
+        assignments_by_fid.setdefault(a.faculty_id, []).append(a)
     faculty = Faculty.query.order_by(Faculty.name).all()
     loads = _faculty_load_map()
     return jsonify({
@@ -235,8 +258,8 @@ def api_overview():
                 "preferred_theory_room_id": s.preferred_theory_room_id,
                 "lab_groups": [{"id": lg.id, "name": lg.name,
                                  "student_count": lg.student_count}
-                               for lg in LabGroup.query.filter_by(section_id=s.id).all()],
-            } for s in Section.query.filter_by(enrollment_id=e.id).all()],
+                               for lg in lab_groups_by_sid.get(s.id, [])],
+            } for s in sections_by_eid.get(e.id, [])],
         } for e in enrollments],
         "faculty": [{
             "id": f.id, "name": f.name, "faculty_type": f.faculty_type,
@@ -247,7 +270,7 @@ def api_overview():
                 "subject_name": a.subject.name if a.subject else "?",
                 "group": a.group_label(), "session_type": a.session_type,
                 "periods_per_week": a.periods_per_week,
-            } for a in TeachingAssignment.query.filter_by(faculty_id=f.id).all()],
+            } for a in assignments_by_fid.get(f.id, [])],
         } for f in faculty],
     })
 
