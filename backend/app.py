@@ -2,6 +2,7 @@ import gzip
 import os
 import secrets
 import sys
+import traceback
 from dotenv import load_dotenv
 
 # This module now lives in backend/, so the repository root is its parent
@@ -268,6 +269,19 @@ def create_app(testing=None, database_url=None):
     from backend.api_routes import init_api
     init_api(flask_app, lm)
     flask_app.login_manager = lm
+
+    @flask_app.errorhandler(500)
+    def handle_global_500(err):
+        from backend import errors as error_contract
+        print(f"[error] Global 500 on {request.method} {request.path}: {err!r}", file=sys.stderr, flush=True)
+        traceback.print_exc(file=sys.stderr)
+        sys.stderr.flush()
+        return error_contract.error_response(
+            code=error_contract.INTERNAL_ERROR,
+            message=error_contract.INTERNAL_ERROR_MESSAGE,
+            status=500,
+        )
+
     return flask_app
 
 

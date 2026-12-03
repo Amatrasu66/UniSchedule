@@ -1,4 +1,6 @@
 """Shared JSON API helpers, serializers, and error handlers for domain blueprints."""
+import sys
+import traceback
 from flask import request
 from sqlalchemy import func
 
@@ -89,9 +91,16 @@ def register_blueprint_error_handlers(bp):
                 return error_contract.error_response(
                     code=error_contract.AUTH_REQUIRED,
                     message="Authentication required.", status=401)
+            if status >= 500:
+                print(f"[error] Unhandled HTTP {status} on {request.method} {request.path}", file=sys.stderr, flush=True)
+                traceback.print_exc(file=sys.stderr)
+                sys.stderr.flush()
             return error_contract.error_response(
                 code=error_contract.INTERNAL_ERROR,
                 message=error_contract.INTERNAL_ERROR_MESSAGE, status=status)
+        print(f"[error] Unhandled 500 on {request.method} {request.path}: {err!r}", file=sys.stderr, flush=True)
+        traceback.print_exc(file=sys.stderr)
+        sys.stderr.flush()
         return error_contract.error_response(
             code=error_contract.INTERNAL_ERROR,
             message=error_contract.INTERNAL_ERROR_MESSAGE, status=500)

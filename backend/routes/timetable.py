@@ -1,6 +1,9 @@
 """Domain routes: timetable."""
+import sys
+import traceback
 from flask import Blueprint, g, jsonify, request
 from sqlalchemy import func
+from sqlalchemy.orm import joinedload
 
 from backend import errors as error_contract
 from backend.auth import VALID_ROLES, invite_supabase_user, require_role
@@ -164,12 +167,14 @@ def api_schedule_run():
         active_run.finished_at = datetime.now(timezone.utc)
         active_run.error_message = "Timed out"
 
+    actor_uuid = parse_uuid_or_none(getattr(getattr(g, "current_user", None), "id", None))
     run_record = SolverRun(
         status="running",
-        started_by=parse_uuid_or_none(getattr(getattr(g, "current_user", None), "id", None)),
+        started_by=actor_uuid,
     )
     db.session.add(run_record)
     db.session.commit()
+    run_record_id = run_record.id
 
     # Invokes the EXISTING scheduler with the EXACT same inputs the Jinja
     # route uses (same time limit, same persistence semantics).
@@ -177,11 +182,17 @@ def api_schedule_run():
     # pre-solve occupancy (never moved); on SUCCESS only non-locked rows
     # are replaced, on FAILURE the previous schedule is preserved untouched.
     cfg = _get_config()
-    assignments = TeachingAssignment.query.all()
+    assignments = TeachingAssignment.query.options(
+        joinedload(TeachingAssignment.lab_group),
+        joinedload(TeachingAssignment.section),
+        joinedload(TeachingAssignment.specialization),
+    ).all()
     rooms = Room.query.all()
     faculty_unavail = {f.id: f.unavailable_set() for f in Faculty.query.all()}
     days = cfg.day_list()
     periods = cfg.period_list()
+    cfg_break = cfg.break_after_periods if cfg.break_after_periods else None
+    cfg_max_consec = cfg.max_consecutive_teaching
     try:
         from backend import locked_blocks as lb_svc
         locked_placements = lb_svc.query_locked_placements()
@@ -243,7 +254,12 @@ def api_schedule_run():
             periods_per_week=a.periods_per_week,
             block_length=a.block_length,
             specialization_id=getattr(a, "specialization_id", None),
-            lab_group=SimpleNamespace(id=a.lab_group.id, name=a.lab_group.name, student_count=a.lab_group.student_count) if getattr(a, "lab_group", None) is not None else None,
+            lab_group=SimpleNamespace(
+                id=a.lab_group.id,
+                section_id=a.lab_group.section_id,
+                name=a.lab_group.name,
+                student_count=a.lab_group.student_count,
+            ) if getattr(a, "lab_group", None) is not None else None,
             group_size=lambda _sz=sz: _sz,
             group_label=lambda _lbl=lbl: _lbl,
             group_key=lambda _key=key: _key,
@@ -260,13 +276,18 @@ def api_schedule_run():
 
     snap_assignments = [_snapshot_assignment(a) for a in assignments]
     snap_rooms = [_snapshot_room(r) for r in rooms]
+    _assign_spec = {a.id: getattr(a, "specialization_id", None) for a in snap_assignments}
+
+    # Release the PostgreSQL connection before running CP-SAT so we never
+    # hold an idle transaction across Supabase's Session Pooler while solving.
+    db.session.remove()
 
     try:
         future = _SOLVER_EXECUTOR.submit(
             api_facade.run_scheduler,
             snap_assignments, snap_rooms, faculty_unavail, days, len(periods),
-            cfg.break_after_periods if cfg.break_after_periods else None,
-            cfg.max_consecutive_teaching,
+            cfg_break,
+            cfg_max_consec,
             time_limit_seconds=30,
             locked_placements=locked_placements,
             specialization_data=specialization_data,
@@ -275,17 +296,26 @@ def api_schedule_run():
         )
         status, placements, message = future.result()
     except Exception as exc:
-        run_record.status = "failed"
-        run_record.finished_at = datetime.now(timezone.utc)
-        run_record.error_message = str(exc)[:500]
-        db.session.commit()
+        print(f"[solver] Unhandled solver exception on run {run_record_id}: {exc!r}", file=sys.stderr, flush=True)
+        traceback.print_exc(file=sys.stderr)
+        sys.stderr.flush()
+        db.session.rollback()
+        db.session.remove()
+        run_record = db.session.get(SolverRun, run_record_id)
+        if run_record is not None:
+            run_record.status = "failed"
+            run_record.finished_at = datetime.now(timezone.utc)
+            run_record.error_message = str(exc)[:500]
+            db.session.commit()
         raise
 
     if status in ("INFEASIBLE", "NO_SESSIONS", "UNKNOWN", "MODEL_INVALID"):
-        run_record.status = "failed"
-        run_record.finished_at = datetime.now(timezone.utc)
-        run_record.error_message = (message or status)[:500]
-        db.session.commit()
+        run_record = db.session.get(SolverRun, run_record_id)
+        if run_record is not None:
+            run_record.status = "failed"
+            run_record.finished_at = datetime.now(timezone.utc)
+            run_record.error_message = (message or status)[:500]
+            db.session.commit()
         # FAILURE: preserve the previous schedule — nothing is deleted or
         # written here. Locked-caused infeasibility carries a structured
         # SCHEDULING_INFEASIBLE payload identifying the blocking locks.
@@ -337,74 +367,88 @@ def api_schedule_run():
     # pattern persisted per spec); spec classes link via slot_id.
     run_id = uuid.uuid4().hex[:10]
     try:
-        db.session.query(ScheduledClass).filter(
-            ScheduledClass.is_locked.is_(False)).delete(synchronize_session=False)
-    except Exception:
-        # Pre-6C database without lock columns: legacy wipe-and-replace.
-        db.session.rollback()
-        ScheduledClass.query.delete()
-    # Separate normal vs specialization placements (spec assignments carry
-    # specialization_id; ScheduledClass stays the source of truth).
-    try:
-        from backend.models import SpecializationSlot
-        _assign_spec = {a.id: getattr(a, "specialization_id", None)
-                        for a in assignments}
-    except Exception:
-        SpecializationSlot = None
-        _assign_spec = {}
-    _spec_slots_cache = {}  # (spec_id, day, start, length) -> slot_id
-    for p in placements:
-        spec_id = _assign_spec.get(p["assignment_id"])
-        slot_id = None
-        if spec_id is not None and SpecializationSlot is not None:
-            key = (spec_id, p["day"], p["start_period"], p["length"])
-            slot_id = _spec_slots_cache.get(key)
-            if slot_id is None:
-                existing = SpecializationSlot.query.filter_by(
-                    specialization_id=spec_id, day=p["day"],
-                    start_period=p["start_period"],
-                    length=p["length"]).first()
-                if existing is None:
-                    row = SpecializationSlot(
+        try:
+            db.session.query(ScheduledClass).filter(
+                ScheduledClass.is_locked.is_(False)).delete(synchronize_session=False)
+        except Exception:
+            # Pre-6C database without lock columns: legacy wipe-and-replace.
+            db.session.rollback()
+            ScheduledClass.query.delete()
+        # Separate normal vs specialization placements (spec assignments carry
+        # specialization_id; ScheduledClass stays the source of truth).
+        try:
+            from backend.models import SpecializationSlot
+        except Exception:
+            SpecializationSlot = None
+        _spec_slots_cache = {}  # (spec_id, day, start, length) -> slot_id
+        new_classes = []
+        for p in placements:
+            spec_id = _assign_spec.get(p["assignment_id"])
+            slot_id = None
+            if spec_id is not None and SpecializationSlot is not None:
+                key = (spec_id, p["day"], p["start_period"], p["length"])
+                slot_id = _spec_slots_cache.get(key)
+                if slot_id is None:
+                    existing = SpecializationSlot.query.filter_by(
                         specialization_id=spec_id, day=p["day"],
-                        start_period=p["start_period"], length=p["length"])
-                    db.session.add(row)
-                    db.session.flush()
-                    slot_id = row.id
+                        start_period=p["start_period"],
+                        length=p["length"]).first()
+                    if existing is None:
+                        row = SpecializationSlot(
+                            specialization_id=spec_id, day=p["day"],
+                            start_period=p["start_period"], length=p["length"],
+                            version=1, updated_by=actor_uuid)
+                        db.session.add(row)
+                        db.session.flush()
+                        slot_id = row.id
+                    else:
+                        slot_id = existing.id
+                    _spec_slots_cache[key] = slot_id
+            new_classes.append(ScheduledClass(
+                assignment_id=p["assignment_id"], day=p["day"], start_period=p["start_period"],
+                length=p["length"], room_id=p["room_id"], run_id=run_id,
+                slot_id=slot_id, version=1, updated_by=actor_uuid))
+        if new_classes:
+            db.session.add_all(new_classes)
+        # Prune stale specialization slots no longer referenced by any class
+        # (keeps the synchronized pattern exactly equal to the schedule).
+        try:
+            if SpecializationSlot is not None:
+                live_slot_ids = set(_spec_slots_cache.values())
+                # Keep slots that still back a locked class (locked rows were
+                # preserved above and were not re-emitted in placements).
+                for sc in ScheduledClass.query.filter(
+                        ScheduledClass.slot_id.isnot(None)).all():
+                    if sc.slot_id is not None:
+                        live_slot_ids.add(sc.slot_id)
+                if live_slot_ids:
+                    SpecializationSlot.query.filter(
+                        ~SpecializationSlot.id.in_(live_slot_ids)).delete(
+                            synchronize_session=False)
                 else:
-                    slot_id = existing.id
-                _spec_slots_cache[key] = slot_id
-        db.session.add(ScheduledClass(
-            assignment_id=p["assignment_id"], day=p["day"], start_period=p["start_period"],
-            length=p["length"], room_id=p["room_id"], run_id=run_id,
-            slot_id=slot_id))
-    # Prune stale specialization slots no longer referenced by any class
-    # (keeps the synchronized pattern exactly equal to the schedule).
-    try:
-        if SpecializationSlot is not None:
-            live_slot_ids = set(_spec_slots_cache.values())
-            # Keep slots that still back a locked class (locked rows were
-            # preserved above and were not re-emitted in placements).
-            for sc in ScheduledClass.query.filter(
-                    ScheduledClass.slot_id.isnot(None)).all():
-                if sc.slot_id is not None:
-                    live_slot_ids.add(sc.slot_id)
-            if live_slot_ids:
-                SpecializationSlot.query.filter(
-                    ~SpecializationSlot.id.in_(live_slot_ids)).delete(
-                        synchronize_session=False)
-            else:
-                # No spec schedule at all: clear orphan slots only when no
-                # spec classes remain (never touch unscheduled config? slots
-                # ARE schedule output in 6F, so empty schedule clears them).
-                if ScheduledClass.query.filter(
-                        ScheduledClass.slot_id.isnot(None)).count() == 0:
-                    SpecializationSlot.query.delete()
-    except Exception:
-        pass
-    run_record.status = "completed"
-    run_record.finished_at = datetime.now(timezone.utc)
-    db.session.commit()
+                    if ScheduledClass.query.filter(
+                            ScheduledClass.slot_id.isnot(None)).count() == 0:
+                        SpecializationSlot.query.delete()
+        except Exception:
+            pass
+        run_record = db.session.get(SolverRun, run_record_id)
+        if run_record is not None:
+            run_record.status = "completed"
+            run_record.finished_at = datetime.now(timezone.utc)
+        db.session.commit()
+    except Exception as exc:
+        print(f"[solver] Persistence failed on run {run_record_id}: {exc!r}", file=sys.stderr, flush=True)
+        traceback.print_exc(file=sys.stderr)
+        sys.stderr.flush()
+        db.session.rollback()
+        db.session.remove()
+        run_record = db.session.get(SolverRun, run_record_id)
+        if run_record is not None:
+            run_record.status = "failed"
+            run_record.finished_at = datetime.now(timezone.utc)
+            run_record.error_message = str(exc)[:500]
+            db.session.commit()
+        raise
     return jsonify({"ok": True,
                     "message": f"Timetable generated ({status}). {len(placements)} class blocks placed.",
                     "status": status, "placements": len(placements), "run_id": run_id,
