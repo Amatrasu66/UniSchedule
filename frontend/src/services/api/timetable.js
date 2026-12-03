@@ -43,6 +43,14 @@ export function runScheduler() {
   return api.post("/api/schedule/run");
 }
 
+export function getScheduleStatus() {
+  return api.get("/api/schedule/status");
+}
+
+export function getScheduleRun(runId) {
+  return api.get(`/api/schedule/runs/${runId}`);
+}
+
 /**
  * Existing Jinja export endpoints (same-origin GETs, session cookie
  * applies — no new API involved). `fmt` is xlsx, csv, or html (print).

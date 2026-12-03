@@ -1,4 +1,5 @@
-"""Tests for /api/schedule/run snapshot safety (lab_group.section_id), traceback logging, and failure recovery."""
+"""Tests for /api/schedule/run snapshot safety (lab_group.section_id), async 202 polling, traceback logging, and failure recovery."""
+import time
 from unittest.mock import patch
 
 from backend.app import create_app
@@ -105,3 +106,55 @@ def test_schedule_run_unhandled_exception_logs_traceback_and_unlocks_solver(monk
         with patch("backend.api_routes.run_scheduler", return_value=("NO_SESSIONS", [], "No sessions")):
             resp2 = client.post("/api/schedule/run", headers={"Authorization": "Bearer tok"})
         assert resp2.status_code == 422
+
+
+def test_schedule_run_async_202_and_status_polling(monkeypatch, tmp_path):
+    monkeypatch.setenv("TESTING", "1")
+    db_file = tmp_path / "async_solve.db"
+    app = create_app(testing=True, database_url=f"sqlite:///{db_file}")
+    client = app.test_client()
+    admin_uid = "00000000-0000-0000-0000-000000000097"
+
+    with app.app_context():
+        db.session.add(UserProfile(id=admin_uid, email="admin3@example.com", full_name="Admin3", role="admin", is_active=True))
+        r_th = Room(name="R201", room_type="theory", capacity=80)
+        prog = Program(name="MCA")
+        fac = Faculty(name="Dr. Grace", faculty_type="regular", weekly_max_hours=20)
+        db.session.add_all([r_th, prog, fac])
+        db.session.flush()
+        enr = Enrollment(program_id=prog.id, year_label="Year 1", total_students=40)
+        db.session.add(enr)
+        db.session.flush()
+        sec = Section(enrollment_id=enr.id, name="MCA-1-A", student_count=40)
+        db.session.add(sec)
+        db.session.flush()
+        subj = Subject(code="MC101", name="Systems", enrollment_id=enr.id, credits=3)
+        db.session.add(subj)
+        db.session.flush()
+        ta = TeachingAssignment(
+            faculty_id=fac.id, subject_id=subj.id, session_type="theory",
+            section_id=sec.id, periods_per_week=1, block_length=1,
+        )
+        db.session.add(ta)
+        db.session.commit()
+
+    with patch("backend.auth.verify_supabase_jwt", return_value={"sub": admin_uid, "email": "admin3@example.com"}):
+        resp = client.post("/api/schedule/run?async=1", headers={"Authorization": "Bearer tok"})
+        assert resp.status_code == 202
+        body = resp.get_json()
+        assert body["status"] == "running"
+        run_id = body["run_id"]
+
+        final_run = None
+        for _ in range(40):
+            poll = client.get(f"/api/schedule/runs/{run_id}", headers={"Authorization": "Bearer tok"})
+            assert poll.status_code == 200
+            data = poll.get_json()
+            if data["run"]["status"] in ("completed", "failed"):
+                final_run = data
+                break
+            time.sleep(0.1)
+
+        assert final_run is not None
+        assert final_run["run"]["status"] == "completed"
+        assert final_run["placements_count"] == 1

@@ -33,6 +33,7 @@ coverage/
 # Local secrets only. .env.example is documentation and stays committed.
 .env
 .env.*
+.env.e2e.local
 !.env.example
 
 # ---------- Node ----------

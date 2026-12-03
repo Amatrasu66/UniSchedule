@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router";
 import {
   ArrowLeft,
@@ -41,7 +41,7 @@ import { useMutation } from "@/hooks/use-mutation.js";
 import { useToast } from "@/hooks/use-toast.js";
 import { getFailures, safeMessage } from "@/lib/failures.js";
 import { emitOnSuccess, GENERATION_DOMAINS } from "@/lib/propagation.js";
-import { exportUrl, getTimetableHome, getTimetableView, runScheduler } from "@/services/api/timetable.js";
+import { exportUrl, getScheduleStatus, getTimetableHome, getTimetableView, runScheduler } from "@/services/api/timetable.js";
 import { TimetableGrid } from "@/components/timetable/TimetableGrid.jsx";
 import { TimetableLegend } from "@/components/timetable/TimetableLegend.jsx";
 import { filterDayRows, summarizeDayRows, todayAbbrev } from "@/components/timetable/timetable-helpers.js";
@@ -70,12 +70,92 @@ function GeneratePanel({ onGenerated }) {
   const { execute, isSubmitting } = useMutation(runScheduler);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [result, setResult] = useState(null);
+  const [isPolling, setIsPolling] = useState(false);
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const pollTimerRef = useRef(null);
+  const elapsedTimerRef = useRef(null);
+
+  const stopPolling = useCallback(() => {
+    if (pollTimerRef.current) {
+      clearInterval(pollTimerRef.current);
+      pollTimerRef.current = null;
+    }
+    if (elapsedTimerRef.current) {
+      clearInterval(elapsedTimerRef.current);
+      elapsedTimerRef.current = null;
+    }
+    setIsPolling(false);
+  }, []);
+
+  const startPolling = useCallback(() => {
+    stopPolling();
+    setIsPolling(true);
+    setElapsedSeconds(0);
+
+    elapsedTimerRef.current = setInterval(() => {
+      setElapsedSeconds((s) => s + 1);
+    }, 1000);
+
+    pollTimerRef.current = setInterval(async () => {
+      try {
+        const statusData = await getScheduleStatus();
+        if (statusData.active) return;
+        stopPolling();
+        const run = statusData.run;
+        if (run?.status === "completed") {
+          const placementsCount = statusData.placements_count ?? 0;
+          const summary = {
+            ok: true,
+            status: "COMPLETED",
+            placements: placementsCount,
+            message: `Timetable generated. ${placementsCount} class blocks placed.`,
+          };
+          setResult({ ok: true, data: summary });
+          toast.success(summary.message, { title: "Schedule generated" });
+          onGenerated();
+          emitOnSuccess({ ok: true, data: summary }, GENERATION_DOMAINS);
+        } else if (run?.status === "failed") {
+          const errObj = {
+            message: run.error_message || "The scheduler could not produce a timetable.",
+          };
+          setResult({ ok: false, error: errObj });
+          toast.error(safeMessage(errObj.message, "Scheduling failed."), {
+            title: "Scheduling failed",
+          });
+        }
+      } catch {
+        // Keep polling on transient network blips; stale-run timeout on backend
+        // guarantees eventual termination.
+      }
+    }, 2500);
+  }, [onGenerated, stopPolling, toast]);
+
+  useEffect(() => {
+    let cancelled = false;
+    getScheduleStatus()
+      .then((statusData) => {
+        if (!cancelled && statusData?.active) {
+          startPolling();
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+      stopPolling();
+    };
+  }, [startPolling, stopPolling]);
+
+  const busy = isSubmitting || isPolling;
 
   async function handleConfirm() {
     setConfirmOpen(false);
     setResult(null);
     const res = await execute();
     if (res.ok) {
+      if (res.data?.status === "running") {
+        startPolling();
+        return;
+      }
       setResult({ ok: true, data: res.data });
       toast.success(res.data.message || "Timetable generated.", { title: "Schedule generated" });
       onGenerated();
@@ -101,14 +181,14 @@ function GeneratePanel({ onGenerated }) {
       actions={
         <Button
           onClick={() => setConfirmOpen(true)}
-          disabled={isSubmitting || !isAdmin}
+          disabled={busy || !isAdmin}
           title={!isAdmin ? "Admin role required to generate timetable" : undefined}
           size="lg"
         >
-          {isSubmitting ? (
+          {busy ? (
             <>
               <LoaderCircle className="animate-spin" aria-hidden="true" />
-              Generating…
+              {isPolling ? `Generating… (${elapsedSeconds}s)` : "Generating…"}
             </>
           ) : (
             "Generate Timetable"
@@ -116,10 +196,10 @@ function GeneratePanel({ onGenerated }) {
         </Button>
       }
     >
-      {isSubmitting ? (
+      {busy ? (
         <p className="flex items-center gap-2 text-sm text-muted-foreground" role="status">
           <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
-          Schedule generation is in progress. This usually takes a few seconds to under a minute —
+          Schedule generation is in progress{isPolling ? ` (${elapsedSeconds}s)` : ""}. This usually takes a few seconds to under a minute —
           please wait.
         </p>
       ) : null}

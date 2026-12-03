@@ -1,6 +1,7 @@
 """CP-SAT solver orchestration and status mapping."""
 import itertools
 import os
+import sys
 import time
 from ortools.sat.python import cp_model
 
@@ -402,10 +403,26 @@ def run_scheduler(assignments, rooms, faculty_unavailable, days, num_periods,
     )
 
     solver = cp_model.CpSolver()
-    solver.parameters.max_time_in_seconds = time_limit_seconds
-    max_workers = int(os.environ.get("SOLVER_MAX_WORKERS", "2") or 2)
-    solver.parameters.num_search_workers = max(1, min(max_workers, os.cpu_count() or 1))
+    env_max_time = float(os.getenv("SOLVER_MAX_TIME_SECONDS", "45") or 45)
+    effective_limit = (
+        min(float(time_limit_seconds), env_max_time)
+        if time_limit_seconds
+        else env_max_time
+    )
+    solver.parameters.max_time_in_seconds = effective_limit
+    num_workers = int(os.getenv("SOLVER_NUM_WORKERS", "1") or 1)
+    solver.parameters.num_search_workers = max(1, num_workers)
+
+    t0 = time.monotonic()
     status = solver.Solve(model)
+    elapsed = time.monotonic() - t0
+    print(
+        f"[solver] CP-SAT finished in {elapsed:.2f}s status={solver.StatusName(status)} "
+        f"sessions={len(sessions)} workers={solver.parameters.num_search_workers} "
+        f"limit={effective_limit}s",
+        file=sys.stderr,
+        flush=True,
+    )
 
     if status == cp_model.INFEASIBLE:
         msg = ("No valid timetable could be found with the current data and "
