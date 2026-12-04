@@ -26,7 +26,7 @@ import { DeleteConfirmDialog, FieldError, MutationFailure } from "@/components/f
 import { useApi } from "@/hooks/use-api.js";
 import { useMutation } from "@/hooks/use-mutation.js";
 import { useToast } from "@/hooks/use-toast.js";
-import { emitOnSuccess, PROGRAMS_DOMAINS } from "@/lib/propagation.js";
+import { emitOnSuccess, PROGRAMS_DELETE_DOMAINS, PROGRAMS_DOMAINS } from "@/lib/propagation.js";
 import { createProgram, deleteProgram, getPrograms } from "@/services/api/programs.js";
 
 function AddProgramDialog({ open, onOpenChange, onCreated }) {
@@ -117,7 +117,7 @@ export function ProgramsPage() {
       toast.success(result.data.message || "Program deleted.");
       setPendingDelete(null);
       retry();
-      emitOnSuccess(result, PROGRAMS_DOMAINS);
+      emitOnSuccess(result, PROGRAMS_DELETE_DOMAINS);
     } else if (result.error) {
       toast.error(result.error.message || "Could not delete program.");
     }

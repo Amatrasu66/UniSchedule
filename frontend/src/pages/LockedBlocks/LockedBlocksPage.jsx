@@ -15,7 +15,7 @@ import {
 } from "@/components/ui/table.jsx";
 import { DeleteConfirmDialog, FailureList } from "@/components/feedback/mutation.jsx";
 import { getFailures } from "@/lib/failures.js";
-import { emitOnSuccess, LOCKED_BLOCK_DOMAINS } from "@/lib/propagation.js";
+import { emitOnSuccess, LOCKED_BLOCK_DELETE_DOMAINS } from "@/lib/propagation.js";
 import { useApi } from "@/hooks/use-api.js";
 import { useMutation } from "@/hooks/use-mutation.js";
 import { useToast } from "@/hooks/use-toast.js";
@@ -80,7 +80,7 @@ export function LockedBlocksPage() {
       toast.success(result.data.message || "Fixed block removed.");
       setPendingDelete(null);
       query.retry();
-      emitOnSuccess(result, LOCKED_BLOCK_DOMAINS);
+      emitOnSuccess(result, LOCKED_BLOCK_DELETE_DOMAINS);
     } else if (result.error) {
       toast.error(result.error.message || "Could not remove fixed block.");
     }

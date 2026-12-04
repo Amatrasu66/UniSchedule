@@ -409,7 +409,7 @@ def delete_specialization(db, specialization_id):
     for its specialization assignments are also removed (they are
     specialization footprint, never normal teaching). Normal assignments
     are never touched."""
-    from backend.models import (ScheduledClass, Specialization,
+    from backend.models import (LockedBlock, ScheduledClass, Specialization,
                                 SpecializationMembership, SpecializationSlot,
                                 TeachingAssignment)
     spec = Specialization.query.get(specialization_id)
@@ -422,10 +422,29 @@ def delete_specialization(db, specialization_id):
     try:
         spec_assign_ids = [a.id for a in TeachingAssignment.query.filter_by(
             specialization_id=spec.id).all()]
+        spec_slot_ids = [s.id for s in SpecializationSlot.query.filter_by(
+            specialization_id=spec.id).all()]
+        lb_ids = (
+            [lb.id for lb in LockedBlock.query.filter(
+                LockedBlock.assignment_id.in_(spec_assign_ids)).all()]
+            if spec_assign_ids else []
+        )
         if spec_assign_ids:
             ScheduledClass.query.filter(
                 ScheduledClass.assignment_id.in_(spec_assign_ids)).delete(
                     synchronize_session=False)
+        if spec_slot_ids:
+            ScheduledClass.query.filter(
+                ScheduledClass.slot_id.in_(spec_slot_ids)).delete(
+                    synchronize_session=False)
+        if lb_ids:
+            ScheduledClass.query.filter(
+                ScheduledClass.locked_block_id.in_(lb_ids)).delete(
+                    synchronize_session=False)
+            LockedBlock.query.filter(
+                LockedBlock.id.in_(lb_ids)).delete(
+                    synchronize_session=False)
+        if spec_assign_ids:
             # Detach assignments from the spec so they become inert normal
             # rows? No — specialization assignments without a spec are
             # meaningless; delete them (they were created for the spec).
@@ -433,9 +452,9 @@ def delete_specialization(db, specialization_id):
                 TeachingAssignment.id.in_(spec_assign_ids)).delete(
                     synchronize_session=False)
         SpecializationMembership.query.filter_by(
-            specialization_id=spec.id).delete()
+            specialization_id=spec.id).delete(synchronize_session=False)
         SpecializationSlot.query.filter_by(
-            specialization_id=spec.id).delete()
+            specialization_id=spec.id).delete(synchronize_session=False)
         db.session.delete(spec)
         db.session.commit()
         return True

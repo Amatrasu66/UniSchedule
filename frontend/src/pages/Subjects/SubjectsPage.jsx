@@ -33,7 +33,7 @@ import { DeleteConfirmDialog, FieldError, MutationFailure } from "@/components/f
 import { useApi } from "@/hooks/use-api.js";
 import { useMutation } from "@/hooks/use-mutation.js";
 import { useToast } from "@/hooks/use-toast.js";
-import { emitOnSuccess, SUBJECTS_DOMAINS } from "@/lib/propagation.js";
+import { emitOnSuccess, SUBJECTS_DELETE_DOMAINS, SUBJECTS_DOMAINS } from "@/lib/propagation.js";
 import { createSubject, deleteSubject, getSubjects } from "@/services/api/subjects.js";
 
 function Hours({ value, unit }) {
@@ -226,7 +226,7 @@ export function SubjectsPage() {
       toast.success(result.data.message || "Subject deleted.");
       setPendingDelete(null);
       retry();
-      emitOnSuccess(result, SUBJECTS_DOMAINS);
+      emitOnSuccess(result, SUBJECTS_DELETE_DOMAINS);
     } else if (result.error) {
       toast.error(result.error.message || "Could not delete subject.");
     }

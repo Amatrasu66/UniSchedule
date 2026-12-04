@@ -19,7 +19,7 @@ import { DeleteConfirmDialog, MutationError } from "@/components/feedback/mutati
 import { useApi } from "@/hooks/use-api.js";
 import { useMutation } from "@/hooks/use-mutation.js";
 import { useToast } from "@/hooks/use-toast.js";
-import { emitOnSuccess, FACULTY_DOMAINS, PREFERENCE_DOMAINS } from "@/lib/propagation.js";
+import { emitOnSuccess, FACULTY_DELETE_DOMAINS, FACULTY_DOMAINS, PREFERENCE_DOMAINS } from "@/lib/propagation.js";
 import {
   deleteFaculty,
   deleteFacultyPreference,
@@ -94,7 +94,7 @@ export function FacultyPage() {
       toast.success(result.data.message || "Faculty deleted.");
       setPendingDelete(null);
       retry();
-      emitOnSuccess(result, FACULTY_DOMAINS);
+      emitOnSuccess(result, FACULTY_DELETE_DOMAINS);
     } else if (result.error) {
       toast.error(result.error.message || "Could not delete faculty.");
     }

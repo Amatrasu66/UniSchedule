@@ -12,11 +12,13 @@ from backend.models import (
     Enrollment,
     Faculty,
     LabGroup,
+    LockedBlock,
     Program,
     Room,
     ScheduledClass,
     Section,
     SolverRun,
+    SpecializationSlot,
     Subject,
     TeachingAssignment,
     UserProfile,
@@ -318,7 +320,8 @@ def api_admin_users_delete(user_id):
         except RuntimeError as exc:
             raise ApiError(str(exc), 502, code=error_contract.INTERNAL_ERROR)
 
-    for model in (Config, Faculty, TeachingAssignment, ScheduledClass, SolverRun):
+    for model in (Config, Faculty, TeachingAssignment, ScheduledClass,
+                  LockedBlock, SpecializationSlot, SolverRun):
         if hasattr(model, "updated_by"):
             model.query.filter_by(updated_by=str(profile.id)).update({"updated_by": None})
         if hasattr(model, "started_by"):

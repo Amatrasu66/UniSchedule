@@ -11,6 +11,7 @@ from backend.models import (
     Enrollment,
     Faculty,
     LabGroup,
+    LockedBlock,
     Program,
     Room,
     ScheduledClass,
@@ -124,6 +125,13 @@ def api_room_delete(room_id):
     r = Room.query.get(room_id)
     if not r:
         raise ApiError("Room not found.", 404)
+    Section.query.filter_by(preferred_theory_room_id=room_id).update(
+        {"preferred_theory_room_id": None}, synchronize_session=False
+    )
+    LockedBlock.query.filter_by(room_id=room_id).update(
+        {"room_id": None}, synchronize_session=False
+    )
+    ScheduledClass.query.filter_by(room_id=room_id).delete(synchronize_session=False)
     db.session.delete(r)
     db.session.commit()
     return jsonify({"ok": True, "message": "Room deleted."})

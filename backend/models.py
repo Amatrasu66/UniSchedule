@@ -46,6 +46,9 @@ class Faculty(db.Model):
     # Stored as comma list of "day:period_index" e.g. "Mon:0,Mon:1,Tue:2"
     unavailable_slots = db.Column(db.Text, default="")
 
+    preferences = db.relationship("FacultyPreference", back_populates="faculty",
+                                  cascade="all, delete-orphan")
+
     def unavailable_set(self):
         s = set()
         for tok in (self.unavailable_slots or "").split(","):
@@ -60,6 +63,9 @@ class Program(db.Model):
     name = db.Column(db.String(80), nullable=False)  # e.g. "BCA", "Btech CSE"
     department = db.Column(db.String(120))
 
+    enrollments = db.relationship("Enrollment", back_populates="program",
+                                  cascade="all, delete-orphan")
+
 
 class Enrollment(db.Model):
     """A program + year with a total student count -> auto-generates sections."""
@@ -68,7 +74,13 @@ class Enrollment(db.Model):
     year_label = db.Column(db.String(40), nullable=False)  # e.g. "1st Year", "Sem II"
     total_students = db.Column(db.Integer, nullable=False)
 
-    program = db.relationship("Program")
+    program = db.relationship("Program", back_populates="enrollments")
+    sections = db.relationship("Section", back_populates="enrollment",
+                               cascade="all, delete-orphan")
+    subjects = db.relationship("Subject", back_populates="enrollment",
+                               cascade="all, delete-orphan")
+    specializations = db.relationship("Specialization", back_populates="enrollment",
+                                      cascade="all, delete-orphan")
 
 
 class Section(db.Model):
@@ -82,8 +94,13 @@ class Section(db.Model):
     # existing section is affected; never a reservation (see Phase 6B §8).
     preferred_theory_room_id = db.Column(db.Integer, db.ForeignKey("room.id"), nullable=True)
 
-    enrollment = db.relationship("Enrollment")
+    enrollment = db.relationship("Enrollment", back_populates="sections")
     preferred_theory_room = db.relationship("Room")
+    lab_groups = db.relationship("LabGroup", back_populates="section",
+                                 cascade="all, delete-orphan")
+    memberships = db.relationship("SpecializationMembership",
+                                  back_populates="section",
+                                  cascade="all, delete-orphan")
 
 
 class LabGroup(db.Model):
@@ -93,7 +110,7 @@ class LabGroup(db.Model):
     name = db.Column(db.String(80), nullable=False)  # e.g. "BCA-1-A-G1"
     student_count = db.Column(db.Integer, nullable=False)
 
-    section = db.relationship("Section")
+    section = db.relationship("Section", back_populates="lab_groups")
 
 
 class Subject(db.Model):
@@ -106,7 +123,7 @@ class Subject(db.Model):
     practical_hours_per_week = db.Column(db.Integer, nullable=True)   # default suggestion for new assignments
     practical_block_length = db.Column(db.Integer, default=2)         # labs default to a 2-hour block
 
-    enrollment = db.relationship("Enrollment")
+    enrollment = db.relationship("Enrollment", back_populates="subjects")
 
 
 class TeachingAssignment(db.Model):
@@ -224,7 +241,7 @@ class Specialization(db.Model):
     block_length = db.Column(db.Integer, nullable=False, default=1)
     periods_per_week = db.Column(db.Integer, nullable=False)
 
-    enrollment = db.relationship("Enrollment")
+    enrollment = db.relationship("Enrollment", back_populates="specializations")
     memberships = db.relationship("SpecializationMembership",
                                   back_populates="specialization",
                                   cascade="all, delete-orphan")
@@ -255,7 +272,7 @@ class SpecializationMembership(db.Model):
     student_count = db.Column(db.Integer, nullable=False)
 
     specialization = db.relationship("Specialization", back_populates="memberships")
-    section = db.relationship("Section")
+    section = db.relationship("Section", back_populates="memberships")
 
 
 class SpecializationSlot(db.Model):
@@ -344,7 +361,7 @@ class FacultyPreference(db.Model):
     is_hard = db.Column(db.Boolean, nullable=False, default=False, server_default=db.false())
     enabled = db.Column(db.Boolean, nullable=False, default=True, server_default=db.true())
 
-    faculty = db.relationship("Faculty")
+    faculty = db.relationship("Faculty", back_populates="preferences")
     subject = db.relationship("Subject")
     section = db.relationship("Section")
 

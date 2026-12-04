@@ -15,7 +15,7 @@ import {
   TableRow,
 } from "@/components/ui/table.jsx";
 import { DeleteConfirmDialog } from "@/components/feedback/mutation.jsx";
-import { emitOnSuccess, ENROLLMENTS_DOMAINS } from "@/lib/propagation.js";
+import { emitOnSuccess, ENROLLMENTS_DELETE_DOMAINS } from "@/lib/propagation.js";
 import { useApi } from "@/hooks/use-api.js";
 import { useMutation } from "@/hooks/use-mutation.js";
 import { useToast } from "@/hooks/use-toast.js";
@@ -48,7 +48,7 @@ export function EnrollmentsPage() {
       toast.success(result.data.message || "Enrollment deleted.");
       setPendingDelete(null);
       retry();
-      emitOnSuccess(result, ENROLLMENTS_DOMAINS);
+      emitOnSuccess(result, ENROLLMENTS_DELETE_DOMAINS);
     } else if (result.error) {
       toast.error(result.error.message || "Could not delete enrollment.");
     }

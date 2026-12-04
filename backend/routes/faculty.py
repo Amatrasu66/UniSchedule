@@ -10,7 +10,9 @@ from backend.models import (
     Config,
     Enrollment,
     Faculty,
+    FacultyPreference,
     LabGroup,
+    LockedBlock,
     Program,
     Room,
     ScheduledClass,
@@ -86,6 +88,29 @@ def api_faculty_delete(fid):
     f = Faculty.query.get(fid)
     if not f:
         raise ApiError("Faculty not found.", 404)
+    assignment_ids = [
+        row[0]
+        for row in db.session.query(TeachingAssignment.id).filter_by(faculty_id=fid).all()
+    ]
+    lb_cond = LockedBlock.faculty_id == fid
+    if assignment_ids:
+        lb_cond = lb_cond | LockedBlock.assignment_id.in_(assignment_ids)
+    locked_block_ids = [
+        row[0] for row in db.session.query(LockedBlock.id).filter(lb_cond).all()
+    ]
+    if assignment_ids:
+        ScheduledClass.query.filter(
+            ScheduledClass.assignment_id.in_(assignment_ids)
+        ).delete(synchronize_session=False)
+    if locked_block_ids:
+        ScheduledClass.query.filter(
+            ScheduledClass.locked_block_id.in_(locked_block_ids)
+        ).delete(synchronize_session=False)
+        LockedBlock.query.filter(
+            LockedBlock.id.in_(locked_block_ids)
+        ).delete(synchronize_session=False)
+    TeachingAssignment.query.filter_by(faculty_id=fid).delete(synchronize_session=False)
+    FacultyPreference.query.filter_by(faculty_id=fid).delete(synchronize_session=False)
     db.session.delete(f)
     db.session.commit()
     return jsonify({"ok": True, "message": "Faculty deleted."})

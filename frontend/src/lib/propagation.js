@@ -79,6 +79,82 @@ export const SUBJECTS_DOMAINS = Object.freeze(["subjects"]);
 export const ENROLLMENTS_DOMAINS = Object.freeze(["enrollments"]);
 export const CONFIG_DOMAINS = Object.freeze(["config"]);
 
+/** Cascade-aware delete domains so stale SWR caches across dependent pages clear immediately. */
+export const FACULTY_DELETE_DOMAINS = Object.freeze([
+  "faculty",
+  "assignments",
+  "schedule",
+  "lockedBlocks",
+  "preferences",
+  "overview",
+  "dashboard",
+]);
+export const ROOMS_DELETE_DOMAINS = Object.freeze([
+  "rooms",
+  "sections",
+  "schedule",
+  "lockedBlocks",
+  "overview",
+  "dashboard",
+]);
+export const PROGRAMS_DELETE_DOMAINS = Object.freeze([
+  "programs",
+  "enrollments",
+  "sections",
+  "subjects",
+  "specializations",
+  "assignments",
+  "lockedBlocks",
+  "schedule",
+  "preferences",
+  "overview",
+  "dashboard",
+]);
+export const ENROLLMENTS_DELETE_DOMAINS = Object.freeze([
+  "enrollments",
+  "sections",
+  "subjects",
+  "specializations",
+  "assignments",
+  "lockedBlocks",
+  "schedule",
+  "preferences",
+  "overview",
+  "dashboard",
+]);
+export const SUBJECTS_DELETE_DOMAINS = Object.freeze([
+  "subjects",
+  "assignments",
+  "lockedBlocks",
+  "schedule",
+  "preferences",
+  "overview",
+  "dashboard",
+]);
+export const ASSIGNMENT_DELETE_DOMAINS = Object.freeze([
+  "assignments",
+  "schedule",
+  "lockedBlocks",
+  "faculty",
+  "overview",
+  "dashboard",
+]);
+export const SPECIALIZATION_DELETE_DOMAINS = Object.freeze([
+  "specializations",
+  "assignments",
+  "schedule",
+  "lockedBlocks",
+  "overview",
+  "dashboard",
+]);
+export const LOCKED_BLOCK_DELETE_DOMAINS = Object.freeze([
+  "lockedBlocks",
+  "schedule",
+  "assignments",
+  "overview",
+  "dashboard",
+]);
+
 /**
  * Workload CSV import (POST /api/import/workload): creates programs,
  * enrollments, sections, subjects, faculty, and assignments in one commit.

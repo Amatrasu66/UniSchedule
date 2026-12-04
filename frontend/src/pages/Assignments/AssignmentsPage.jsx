@@ -14,7 +14,7 @@ import {
   TableRow,
 } from "@/components/ui/table.jsx";
 import { DeleteConfirmDialog } from "@/components/feedback/mutation.jsx";
-import { ASSIGNMENT_WRITE_DOMAINS, emitOnSuccess } from "@/lib/propagation.js";
+import { ASSIGNMENT_DELETE_DOMAINS, emitOnSuccess } from "@/lib/propagation.js";
 import { useApi } from "@/hooks/use-api.js";
 import { useMutation } from "@/hooks/use-mutation.js";
 import { useToast } from "@/hooks/use-toast.js";
@@ -72,7 +72,7 @@ export function AssignmentsPage() {
       toast.success(result.data.message || "Assignment deleted.");
       setPendingDelete(null);
       retry();
-      emitOnSuccess(result, ASSIGNMENT_WRITE_DOMAINS);
+      emitOnSuccess(result, ASSIGNMENT_DELETE_DOMAINS);
     } else if (result.error) {
       toast.error(result.error.message || "Could not delete assignment.");
     }

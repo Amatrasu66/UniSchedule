@@ -17,7 +17,7 @@ import {
 } from "@/components/ui/table.jsx";
 import { DeleteConfirmDialog, FailureList } from "@/components/feedback/mutation.jsx";
 import { getFailures } from "@/lib/failures.js";
-import { emitOnSuccess, MEMBERSHIP_DOMAINS, SPECIALIZATION_DOMAINS } from "@/lib/propagation.js";
+import { emitOnSuccess, MEMBERSHIP_DOMAINS, SPECIALIZATION_DELETE_DOMAINS, SPECIALIZATION_DOMAINS } from "@/lib/propagation.js";
 import { useApi } from "@/hooks/use-api.js";
 import { useMutation } from "@/hooks/use-mutation.js";
 import { useToast } from "@/hooks/use-toast.js";
@@ -67,7 +67,7 @@ export function SpecializationsPage() {
       toast.success(result.data.message || "Specialization deleted.");
       setPendingDelete(null);
       refetchAll();
-      emitOnSuccess(result, SPECIALIZATION_DOMAINS);
+      emitOnSuccess(result, SPECIALIZATION_DELETE_DOMAINS);
     } else if (result.error) {
       toast.error(result.error.message || "Could not delete specialization.");
     }

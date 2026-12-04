@@ -11,12 +11,17 @@ from backend.models import (
     Config,
     Enrollment,
     Faculty,
+    FacultyPreference,
     LabGroup,
+    LockedBlock,
     Program,
     Room,
     ScheduledClass,
     Section,
     SolverRun,
+    Specialization,
+    SpecializationMembership,
+    SpecializationSlot,
     Subject,
     TeachingAssignment,
     UserProfile,
@@ -288,12 +293,168 @@ def api_program_create():
                                 "department": p.department}}), 201
 
 
+def _delete_assignment_and_block_dependents(assignment_ids=(), locked_block_ids=(), slot_ids=()):
+    """Delete ScheduledClass -> LockedBlock -> TeachingAssignment in strict FK order."""
+    if assignment_ids:
+        extra_lbs = [
+            row[0]
+            for row in db.session.query(LockedBlock.id).filter(
+                LockedBlock.assignment_id.in_(assignment_ids)
+            ).all()
+        ]
+        locked_block_ids = list(set(locked_block_ids) | set(extra_lbs))
+        ScheduledClass.query.filter(
+            ScheduledClass.assignment_id.in_(assignment_ids)
+        ).delete(synchronize_session=False)
+    if slot_ids:
+        ScheduledClass.query.filter(
+            ScheduledClass.slot_id.in_(slot_ids)
+        ).delete(synchronize_session=False)
+    if locked_block_ids:
+        ScheduledClass.query.filter(
+            ScheduledClass.locked_block_id.in_(locked_block_ids)
+        ).delete(synchronize_session=False)
+        LockedBlock.query.filter(
+            LockedBlock.id.in_(locked_block_ids)
+        ).delete(synchronize_session=False)
+    if assignment_ids:
+        TeachingAssignment.query.filter(
+            TeachingAssignment.id.in_(assignment_ids)
+        ).delete(synchronize_session=False)
+
+
+def _purge_enrollment(eid):
+    """Delete an enrollment and its full dependent hierarchy in strict FK order."""
+    section_ids = [
+        row[0] for row in db.session.query(Section.id).filter_by(enrollment_id=eid).all()
+    ]
+    lab_group_ids = (
+        [
+            row[0]
+            for row in db.session.query(LabGroup.id).filter(
+                LabGroup.section_id.in_(section_ids)
+            ).all()
+        ]
+        if section_ids
+        else []
+    )
+    subject_ids = [
+        row[0] for row in db.session.query(Subject.id).filter_by(enrollment_id=eid).all()
+    ]
+    spec_ids = [
+        row[0]
+        for row in db.session.query(Specialization.id).filter_by(enrollment_id=eid).all()
+    ]
+    slot_ids = (
+        [
+            row[0]
+            for row in db.session.query(SpecializationSlot.id).filter(
+                SpecializationSlot.specialization_id.in_(spec_ids)
+            ).all()
+        ]
+        if spec_ids
+        else []
+    )
+
+    assign_filters = []
+    if subject_ids:
+        assign_filters.append(TeachingAssignment.subject_id.in_(subject_ids))
+    if section_ids:
+        assign_filters.append(TeachingAssignment.section_id.in_(section_ids))
+    if lab_group_ids:
+        assign_filters.append(TeachingAssignment.lab_group_id.in_(lab_group_ids))
+    if spec_ids:
+        assign_filters.append(TeachingAssignment.specialization_id.in_(spec_ids))
+    assignment_ids = (
+        [
+            row[0]
+            for row in db.session.query(TeachingAssignment.id)
+            .filter(db.or_(*assign_filters))
+            .all()
+        ]
+        if assign_filters
+        else []
+    )
+
+    lb_filters = []
+    if subject_ids:
+        lb_filters.append(LockedBlock.subject_id.in_(subject_ids))
+    if section_ids:
+        lb_filters.append(LockedBlock.section_id.in_(section_ids))
+    if lab_group_ids:
+        lb_filters.append(LockedBlock.lab_group_id.in_(lab_group_ids))
+    if assignment_ids:
+        lb_filters.append(LockedBlock.assignment_id.in_(assignment_ids))
+    locked_block_ids = (
+        [
+            row[0]
+            for row in db.session.query(LockedBlock.id)
+            .filter(db.or_(*lb_filters))
+            .all()
+        ]
+        if lb_filters
+        else []
+    )
+
+    _delete_assignment_and_block_dependents(
+        assignment_ids=assignment_ids,
+        locked_block_ids=locked_block_ids,
+        slot_ids=slot_ids,
+    )
+
+    pref_filters = []
+    if subject_ids:
+        pref_filters.append(FacultyPreference.subject_id.in_(subject_ids))
+    if section_ids:
+        pref_filters.append(FacultyPreference.section_id.in_(section_ids))
+    if pref_filters:
+        FacultyPreference.query.filter(db.or_(*pref_filters)).delete(
+            synchronize_session=False
+        )
+
+    mem_filters = []
+    if spec_ids:
+        mem_filters.append(SpecializationMembership.specialization_id.in_(spec_ids))
+    if section_ids:
+        mem_filters.append(SpecializationMembership.section_id.in_(section_ids))
+    if mem_filters:
+        SpecializationMembership.query.filter(db.or_(*mem_filters)).delete(
+            synchronize_session=False
+        )
+
+    if spec_ids:
+        SpecializationSlot.query.filter(
+            SpecializationSlot.specialization_id.in_(spec_ids)
+        ).delete(synchronize_session=False)
+        Specialization.query.filter(Specialization.id.in_(spec_ids)).delete(
+            synchronize_session=False
+        )
+    if subject_ids:
+        Subject.query.filter(Subject.id.in_(subject_ids)).delete(
+            synchronize_session=False
+        )
+    if lab_group_ids:
+        LabGroup.query.filter(LabGroup.id.in_(lab_group_ids)).delete(
+            synchronize_session=False
+        )
+    if section_ids:
+        Section.query.filter(Section.id.in_(section_ids)).delete(
+            synchronize_session=False
+        )
+    Enrollment.query.filter_by(id=eid).delete(synchronize_session=False)
+
+
 @academic_bp.route("/programs/<int:pid>/delete", methods=["POST"])
 @require_role("admin", "coordinator")
 def api_program_delete(pid):
     p = Program.query.get(pid)
     if not p:
         raise ApiError("Program not found.", 404)
+    enrollment_ids = [
+        row[0] for row in db.session.query(Enrollment.id).filter_by(program_id=pid).all()
+    ]
+    for eid in enrollment_ids:
+        _purge_enrollment(eid)
     db.session.delete(p)
     db.session.commit()
     return jsonify({"ok": True, "message": "Program deleted."})
@@ -358,7 +519,7 @@ def api_enrollment_delete(eid):
     e = Enrollment.query.get(eid)
     if not e:
         raise ApiError("Enrollment not found.", 404)
-    db.session.delete(e)
+    _purge_enrollment(eid)
     db.session.commit()
     return jsonify({"ok": True,
                     "message": "Enrollment (and its sections/lab groups) deleted."})
@@ -393,6 +554,19 @@ def api_subject_delete(sid):
     s = Subject.query.get(sid)
     if not s:
         raise ApiError("Subject not found.", 404)
+    assignment_ids = [
+        row[0]
+        for row in db.session.query(TeachingAssignment.id).filter_by(subject_id=sid).all()
+    ]
+    locked_block_ids = [
+        row[0]
+        for row in db.session.query(LockedBlock.id).filter_by(subject_id=sid).all()
+    ]
+    _delete_assignment_and_block_dependents(
+        assignment_ids=assignment_ids,
+        locked_block_ids=locked_block_ids,
+    )
+    FacultyPreference.query.filter_by(subject_id=sid).delete(synchronize_session=False)
     db.session.delete(s)
     db.session.commit()
     return jsonify({"ok": True, "message": "Subject deleted."})
@@ -506,7 +680,7 @@ def api_assignment_delete(aid):
     a = TeachingAssignment.query.get(aid)
     if not a:
         raise ApiError("Assignment not found.", 404)
-    db.session.delete(a)
+    _delete_assignment_and_block_dependents(assignment_ids=[aid])
     db.session.commit()
     return jsonify({"ok": True, "message": "Assignment deleted."})
 

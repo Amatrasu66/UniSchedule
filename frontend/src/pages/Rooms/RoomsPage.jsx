@@ -34,7 +34,7 @@ import { DeleteConfirmDialog, FieldError, MutationFailure } from "@/components/f
 import { useApi } from "@/hooks/use-api.js";
 import { useMutation } from "@/hooks/use-mutation.js";
 import { useToast } from "@/hooks/use-toast.js";
-import { emitOnSuccess, ROOMS_DOMAINS } from "@/lib/propagation.js";
+import { emitOnSuccess, ROOMS_DELETE_DOMAINS, ROOMS_DOMAINS } from "@/lib/propagation.js";
 import { createRoom, deleteRoom, getRooms } from "@/services/api/rooms.js";
 
 function RoomTypeBadge({ roomType }) {
@@ -171,7 +171,7 @@ export function RoomsPage() {
       toast.success(result.data.message || "Room deleted.");
       setPendingDelete(null);
       retry();
-      emitOnSuccess(result, ROOMS_DOMAINS);
+      emitOnSuccess(result, ROOMS_DELETE_DOMAINS);
     } else if (result.error) {
       toast.error(result.error.message || "Could not delete room.");
     }
