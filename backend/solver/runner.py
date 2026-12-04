@@ -1,6 +1,7 @@
 """CP-SAT solver orchestration and status mapping."""
 import gc
 import itertools
+import math
 import os
 import sys
 import time
@@ -259,6 +260,116 @@ def run_scheduler(assignments, rooms, faculty_unavailable, days, num_periods,
 
     locked_room, locked_fac, locked_group, locked_parent_fp, locked_theory = \
         _locked_occupancy(locked_placements)
+
+    # ---- Fast O(N) pre-solve feasibility & capacity checks ----
+    total_weekly_slots = len(days) * num_periods
+    rooms_ok_by_session = []
+    for s_idx, sess in enumerate(sessions):
+        rooms_ok = compatible_rooms(sess, rooms)
+        if not rooms_ok:
+            if is_spec_idx[s_idx]:
+                return ("INFEASIBLE", [],
+                        f"SPECIALIZATION_CAPACITY: no compatible room exists "
+                        f"for specialization '{sess.get('spec_name', '?')}' "
+                        f"({sess['session_type']}, {sess['group_size']} students). "
+                        f"Add a {'lab' if sess['session_type']=='practical' else 'theory'} "
+                        f"room with enough capacity.")
+            return "INFEASIBLE", [], (
+                f"No compatible room exists for '{sess['group_label']}' "
+                f"(subject {sess['subject_id']}, {sess['session_type']}, "
+                f"{sess['group_size']} students). "
+                f"Add a {'lab' if sess['session_type']=='practical' else 'theory'} "
+                f"room with enough capacity."
+            )
+        rooms_ok_by_session.append(rooms_ok)
+
+    theory_room_ids = {r.id for r in rooms if getattr(r, "room_type", None) == "theory"}
+    lab_room_ids = {r.id for r in rooms if getattr(r, "room_type", None) == "lab"}
+    locked_theory_rooms = sum(1 for (rid, _d, _p) in locked_room if rid in theory_room_ids)
+    locked_lab_rooms = sum(1 for (rid, _d, _p) in locked_room if rid in lab_room_ids)
+    lab_capacity = max(0, len(lab_room_ids) * total_weekly_slots - locked_lab_rooms)
+    theory_capacity = max(0, len(theory_room_ids) * total_weekly_slots - locked_theory_rooms)
+
+    locked_suffix = f" Locked block(s) {sorted(locked_ids)} were not moved." if locked_ids else ""
+
+    lab_demand = sum(s["length"] for s in sessions if s["session_type"] == "practical")
+    if lab_demand > 0 and lab_demand > lab_capacity:
+        min_labs = math.ceil((lab_demand + locked_lab_rooms) / max(1, total_weekly_slots))
+        return (
+            "INFEASIBLE",
+            [],
+            f"Impossible to schedule: workload requires {lab_demand} lab periods, "
+            f"but {len(lab_room_ids)} lab rooms only provide {lab_capacity} weekly slots "
+            f"(need at least {min_labs} lab rooms, or reduce lab groups/demand)."
+            + locked_suffix,
+        )
+
+    theory_demand = sum(s["length"] for s in sessions if s["session_type"] == "theory")
+    if theory_demand > 0 and theory_demand > theory_capacity:
+        min_theory = math.ceil((theory_demand + locked_theory_rooms) / max(1, total_weekly_slots))
+        return (
+            "INFEASIBLE",
+            [],
+            f"Impossible to schedule: workload requires {theory_demand} theory periods, "
+            f"but {len(theory_room_ids)} theory rooms only provide {theory_capacity} weekly slots "
+            f"(need at least {min_theory} theory rooms, or reduce theory demand)."
+            + locked_suffix,
+        )
+
+    fac_demand = {}
+    group_demand = {}
+    group_labels = {}
+    parent_by_child = {}
+    for sess in sessions:
+        fid = sess["faculty_id"]
+        fac_demand[fid] = fac_demand.get(fid, 0) + sess["length"]
+        gk = sess["group_key"]
+        group_demand[gk] = group_demand.get(gk, 0) + sess["length"]
+        group_labels.setdefault(gk, sess.get("group_label") or gk)
+        if sess.get("parent_section_key"):
+            parent_by_child[gk] = sess["parent_section_key"]
+
+    for fid, req in fac_demand.items():
+        unavail = faculty_unavailable.get(fid, set())
+        blocked_count = sum(
+            1 for d in days for p in range(num_periods)
+            if f"{d}:{p}" in unavail or (fid, d, p) in locked_fac
+        )
+        avail = max(0, total_weekly_slots - blocked_count)
+        if req > avail:
+            return (
+                "INFEASIBLE",
+                [],
+                f"Impossible to schedule: faculty #{fid} is assigned {req} periods/week, "
+                f"exceeding their {avail} available weekly slots.",
+            )
+
+    for gk, req in group_demand.items():
+        locked_g = sum(1 for (k, _d, _p) in locked_group if k == gk)
+        avail = max(0, total_weekly_slots - locked_g)
+        if req > avail:
+            return (
+                "INFEASIBLE",
+                [],
+                f"Impossible to schedule: '{group_labels[gk]}' is assigned {req} periods/week, "
+                f"exceeding the {avail} available weekly slots.",
+            )
+
+    for child_gk, parent_gk in parent_by_child.items():
+        combined = group_demand.get(child_gk, 0) + group_demand.get(parent_gk, 0)
+        locked_both = len({
+            (d, p) for (k, d, p) in locked_group if k in (child_gk, parent_gk)
+        })
+        avail = max(0, total_weekly_slots - locked_both)
+        if combined > avail:
+            parent_lbl = group_labels.get(parent_gk, parent_gk)
+            return (
+                "INFEASIBLE",
+                [],
+                f"Impossible to schedule: '{group_labels[child_gk]}' + '{parent_lbl}' "
+                f"require {combined} non-overlapping periods/week, exceeding {avail} weekly slots.",
+            )
+
     # Per (group_key, day) locked-theory period sets for HN1 pruning.
     locked_theory_day = {}
     for (gkey, day, p) in locked_theory:
@@ -324,21 +435,7 @@ def run_scheduler(assignments, rooms, faculty_unavailable, days, num_periods,
     for s_idx, sess in enumerate(sessions):
         if s_idx % 25 == 0:
             time.sleep(0)
-        rooms_ok = compatible_rooms(sess, rooms)
-        if not rooms_ok:
-            if is_spec_idx[s_idx]:
-                return ("INFEASIBLE", [],
-                        f"SPECIALIZATION_CAPACITY: no compatible room exists "
-                        f"for specialization '{sess.get('spec_name', '?')}' "
-                        f"({sess['session_type']}, {sess['group_size']} students). "
-                        f"Add a {'lab' if sess['session_type']=='practical' else 'theory'} "
-                        f"room with enough capacity.")
-            return "INFEASIBLE", [], (
-                f"No compatible room exists for '{sess['group_label']}' "
-                f"({sess['session_type']}, {sess['group_size']} students). "
-                f"Add a {'lab' if sess['session_type']=='practical' else 'theory'} "
-                f"room with enough capacity."
-            )
+        rooms_ok = rooms_ok_by_session[s_idx]
         starts = valid_starts(sess["length"], num_periods, break_after)
         if not starts:
             return "INFEASIBLE", [], (
