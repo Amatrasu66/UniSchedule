@@ -39,7 +39,7 @@ const MAX_SHOWN_ERRORS = 10;
 
 const ROOMS_CSV_FORMAT = "name,room_type,capacity,equipment_count";
 const WORKLOAD_CSV_FORMAT =
-  "program,year_label,section,total_students,faculty_name,faculty_type,subject_code,subject_name,session_type,credits,periods_per_week,block_length";
+  "program,year_label,section,total_students,faculty_name,faculty_type,subject_code,subject_name,session_type,credits,periods_per_week,block_length,lab_group,elective";
 
 const ROOMS_AI_PROMPT = `Convert my room list into a valid CSV matching UniSchedule's exact Rooms CSV schema.
 
@@ -55,19 +55,21 @@ Output rules:
 
 const WORKLOAD_AI_PROMPT = `Convert my faculty loadsheet into a valid CSV matching UniSchedule's exact Workload CSV schema.
 
-Required columns in exact order:
-1. program (string, e.g., "B.Tech CSE")
-2. year_label (string, e.g., "Year 1" or "Sem 3")
-3. section (string, exact section name, e.g., "A")
-4. total_students (positive integer, total student headcount in the section)
+Columns in exact order:
+1. program (string, e.g., "BCA" or "B.Tech CSE")
+2. year_label (string, e.g., "Sem 4" or "Year 1")
+3. section (string, exact section or elective cohort name, e.g., "A" or "Elective MERN")
+4. total_students (positive integer, total student headcount in the section or elective)
 5. faculty_name (string, instructor name)
-6. faculty_type (string, e.g., "regular" or "visiting")
+6. faculty_type (optional string: "regular" or "visiting"; defaults to "regular")
 7. subject_code (string, e.g., "CS201")
 8. subject_name (string, full subject title)
 9. session_type (allowed values: "theory" or "practical" only)
-10. credits (positive number/integer)
-11. periods_per_week (positive integer, weekly periods required)
+10. credits (optional integer; defaults to 1 for practical and periods_per_week for theory)
+11. periods_per_week (positive integer — IMPORTANT: for practicals, this is PER LAB GROUP; if a loadsheet lists 4 Contact Hrs for a combined "(GP1+GP2)" lab, divide by 2 and output 2 here when lab_group is blank)
 12. block_length (positive integer, consecutive periods per session, e.g., 1 for theory, 2 for practical)
+13. lab_group (optional: leave blank to fan out across all auto-generated lab groups G1/G2; set "G1" or "G2" when different teachers are assigned to GP1 vs GP2; set "all" when the whole section attends one combined practical together)
+14. elective (optional: set "yes" for elective/track rows so they link as a Specialization under the parent program/semester; leave blank for core classes)
 
 Output rules:
 - Output ONLY raw CSV text starting with the header row: ${WORKLOAD_CSV_FORMAT}
@@ -216,32 +218,49 @@ function ImportInfoDrawer() {
       >
         <p className="mb-2">One row per teaching assignment (matching a Faculty Load Sheet):</p>
         <div className="rounded-md border border-slate-200 bg-white p-2.5 font-mono text-[0.72rem] text-slate-900 break-all select-all">
-          program, year_label, section, total_students, faculty_name, faculty_type, subject_code,
-          subject_name, session_type (theory/practical), credits, periods_per_week, block_length
+          program, year_label, section, total_students, faculty_name, subject_code, subject_name,
+          session_type (theory/practical), periods_per_week, block_length{" "}
+          <span className="text-slate-500">
+            + optional: faculty_type, credits, lab_group (G1/G2/all), elective (yes)
+          </span>
         </div>
         <p className="mt-2 text-[11px] text-slate-500">
-          Practical rows automatically fan out into one assignment per auto-generated lab group.
+          <strong>Contact Hours rule:</strong>{" "}
+          <code className="rounded bg-slate-200/70 px-1 py-0.5 font-mono text-[0.7rem]">
+            periods_per_week
+          </code>{" "}
+          is <strong>per lab group</strong> — if a loadsheet lists 4 Contact Hrs for a{" "}
+          <code>(GP1+GP2)</code> lab, enter <strong>2</strong> here (UniSchedule fans it out to
+          G1 + G2 = 4 total teacher hours).
         </p>
       </InfoSpecCard>
 
-      <InfoSpecCard title="Section & Lab Group Rules" badge="Auto-generation">
+      <InfoSpecCard title="Section, Lab Group & Elective Rules" badge="Auto-generation">
         <ul className="list-disc space-y-1 pl-4">
           <li>
+            Sections with{" "}
             <code className="rounded bg-slate-200/70 px-1 py-0.5 font-mono text-[0.7rem]">
-              section
+              total_students &gt; 40
             </code>{" "}
-            should be an exact section name with its real student count in{" "}
-            <code className="rounded bg-slate-200/70 px-1 py-0.5 font-mono text-[0.7rem]">
-              total_students
-            </code>
-            .
-          </li>
-          <li>
-            Lab groups are automatically created using the{" "}
+            automatically split into 2 lab groups (using{" "}
             <Link to="/config" className="font-medium text-[#0F172A] underline underline-offset-4">
               Config
             </Link>{" "}
-            max lab group size when the section is first imported.
+            max lab group size); <code>&lt;= 40</code> stays 1 lab group.
+          </li>
+          <li>
+            <code className="rounded bg-slate-200/70 px-1 py-0.5 font-mono text-[0.7rem]">
+              lab_group
+            </code>
+            : leave blank to fan out across all lab groups; use <code>G1</code> or <code>G2</code>{" "}
+            for split-faculty labs; use <code>all</code> for a single whole-section practical.
+          </li>
+          <li>
+            <code className="rounded bg-slate-200/70 px-1 py-0.5 font-mono text-[0.7rem]">
+              elective=yes
+            </code>
+            : links the row as a Specialization under the parent program and semester instead of a
+            disconnected standalone section.
           </li>
         </ul>
       </InfoSpecCard>
@@ -283,10 +302,12 @@ function ImportCard({
   sampleHref,
   sampleLabel,
   invalidateOn,
+  replaceOption = false,
 }) {
   const toast = useToast();
   const inputRef = useRef(null);
   const [file, setFile] = useState(null);
+  const [replaceExisting, setReplaceExisting] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [isImporting, setIsImporting] = useState(false);
   const [result, setResult] = useState(null);
@@ -333,7 +354,10 @@ function ImportCard({
     setResult(null);
     setError(null);
     try {
-      const response = await upload(file);
+      const response = await upload(
+        file,
+        replaceOption ? { replace: replaceExisting } : undefined
+      );
       setResult(response);
       if (response.errors?.length > 0) {
         toast.warning(response.message, { title: successTitle });
@@ -431,6 +455,26 @@ function ImportCard({
               <X className="size-3.5" aria-hidden="true" />
             </button>
           </div>
+        ) : null}
+
+        {replaceOption ? (
+          <label className="flex items-start gap-2.5 rounded-md border border-slate-200 bg-slate-50/60 px-3 py-2.5 text-xs text-slate-700 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={replaceExisting}
+              disabled={isImporting}
+              onChange={(e) => setReplaceExisting(e.target.checked)}
+              className="mt-0.5 size-3.5 rounded border-slate-300 accent-[#0F172A]"
+            />
+            <span>
+              <span className="block font-medium text-slate-900">
+                Replace existing workload data before importing
+              </span>
+              <span className="mt-0.5 block text-[11px] text-slate-500">
+                Existing timetable and workload entries will be cleared before importing this file.
+              </span>
+            </span>
+          </label>
         ) : null}
 
         <div>
@@ -558,6 +602,7 @@ export function ImportPage() {
                 sampleHref="/import/sample/workload"
                 sampleLabel="Download sample workload CSV"
                 invalidateOn={IMPORT_WORKLOAD_DOMAINS}
+                replaceOption
               />
             </CarouselItem>
           </CarouselContent>

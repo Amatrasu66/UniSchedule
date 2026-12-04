@@ -11,9 +11,14 @@ import { api } from "./client.js";
  * Missing file → 422 { error, field_errors: { file } }.
  * All parsing/validation stays server-side in csv_import.py.
  */
-function uploadCsv(path, file) {
+function uploadCsv(path, file, extraFields) {
   const form = new FormData();
   form.append("file", file);
+  if (extraFields) {
+    for (const [k, v] of Object.entries(extraFields)) {
+      if (v !== undefined && v !== null) form.append(k, String(v));
+    }
+  }
   return api.post(path, form);
 }
 
@@ -21,6 +26,6 @@ export function importRoomsCsv(file) {
   return uploadCsv("/api/import/rooms", file);
 }
 
-export function importWorkloadCsv(file) {
-  return uploadCsv("/api/import/workload", file);
+export function importWorkloadCsv(file, { replace = false } = {}) {
+  return uploadCsv("/api/import/workload", file, replace ? { replace: "true" } : undefined);
 }

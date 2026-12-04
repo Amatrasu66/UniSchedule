@@ -69,7 +69,9 @@ def api_import_workload():
         raise ApiError("Choose a workload CSV file first.", 422,
                        {"file": "Choose a workload CSV file first."})
     cfg = _get_config()
-    counts, errors = csv_import.import_workload_csv(file, cfg)
+    replace_raw = (request.form.get("replace") or request.args.get("replace") or "").strip().lower()
+    replace = replace_raw in ("1", "true", "yes", "on")
+    counts, errors = csv_import.import_workload_csv(file, cfg, replace=replace)
     summary = ", ".join(f"{v} {k}" for k, v in counts.items()) or "nothing new"
     return jsonify({"ok": True, "message": f"Workload import: {summary}.",
                     "counts": counts, "errors": errors})
