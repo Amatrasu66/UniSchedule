@@ -1,4 +1,4 @@
-"""CP-SAT hard constraints (occupancy, hierarchy, specialization sync, consecutive, HN1)."""
+"""CP-SAT hard constraints (occupancy, hierarchy, specialization sync, consecutive, HN1, room capacity tiers)."""
 import time
 
 from backend.schedule_rules import (
@@ -7,8 +7,13 @@ from backend.schedule_rules import (
 )
 
 
-def apply_hard_constraints(model, sessions, time_options, y, room_options,
-                           is_in_room, room_intervals, is_spec_idx,
+def _room_effective_capacity(room, rtype):
+    if rtype == "lab" and getattr(room, "equipment_count", None) is not None:
+        return min(room.capacity, room.equipment_count)
+    return room.capacity
+
+
+def apply_hard_constraints(model, sessions, time_options, y, is_spec_idx,
                            days, num_periods, break_after, max_consecutive,
                            rooms, locked_placements, locked_room, locked_fac,
                            locked_grp, locked_theory, locked_ids,
@@ -18,7 +23,7 @@ def apply_hard_constraints(model, sessions, time_options, y, room_options,
         if s_idx % 25 == 0:
             time.sleep(0)
         opts = time_options[s_idx]
-        if not opts or not room_options[s_idx]:
+        if not opts:
             if is_spec_idx[s_idx]:
                 msg = (f"SPECIALIZATION_OVERLAP: specialization "
                        f"'{sess.get('spec_name', '?')}' "
@@ -33,27 +38,44 @@ def apply_hard_constraints(model, sessions, time_options, y, room_options,
                 msg += (f" Locked block(s) {sorted(locked_ids)} leave no feasible "
                         f"placement for assignment {sess['assignment_id']}.")
             return "INFEASIBLE", [], msg
-        # H1: every session is placed at exactly one (day, start) and one room.
+        # H1: every session is placed at exactly one (day, start).
         model.AddExactlyOne(y[(s_idx, d, st)] for (d, st) in opts)
-        model.AddExactlyOne(is_in_room[(s_idx, r)] for r in room_options[s_idx])
-
-    # H5: room occupancy via CP-SAT AddNoOverlap on optional intervals.
-    for rid, ivs in room_intervals.items():
-        if len(ivs) > 1:
-            model.AddNoOverlap(ivs)
 
     # ---- Resource occupancy expressions per (resource, day, period) ----
     fac_occ = {}
     group_occ = {}
+    type_occ = {"theory": {}, "practical": {}}
     for s_idx, sess in enumerate(sessions):
         fid = sess["faculty_id"]
         gk = sess["group_key"]
         ln = sess["length"]
+        stype = sess["session_type"]
         for (d, start) in time_options[s_idx]:
             var = y[(s_idx, d, start)]
             for p in range(start, start + ln):
                 fac_occ.setdefault((fid, d, p), []).append(var)
                 group_occ.setdefault((gk, d, p), []).append(var)
+                type_occ.setdefault(stype, {}).setdefault((d, p), []).append((s_idx, var))
+
+    # H5: Hall capacity-tier room availability per (room_type, day, period).
+    for rtype, sess_type in (("theory", "theory"), ("lab", "practical")):
+        rlist = [r for r in rooms if getattr(r, "room_type", None) == rtype]
+        if not rlist:
+            continue
+        caps = sorted({_room_effective_capacity(r, rtype) for r in rlist}, reverse=True)
+        dp_map = type_occ.get(sess_type, {})
+        for idx_c, cap_thresh in enumerate(caps):
+            min_req = (caps[idx_c + 1] + 1) if idx_c + 1 < len(caps) else 0
+            rooms_ge = [r for r in rlist if _room_effective_capacity(r, rtype) >= cap_thresh]
+            for (d, p), sv_list in dp_map.items():
+                locked_cnt = sum(1 for r in rooms_ge if (r.id, d, p) in locked_room) if locked_placements else 0
+                avail_rooms = len(rooms_ge) - locked_cnt
+                terms = [var for (s_idx, var) in sv_list if sessions[s_idx]["group_size"] >= min_req]
+                if avail_rooms <= 0:
+                    for var in terms:
+                        model.Add(var == 0)
+                elif len(terms) > avail_rooms:
+                    model.Add(sum(terms) <= avail_rooms)
 
     # H6: faculty no-overlap
     for vlist in fac_occ.values():
@@ -114,7 +136,6 @@ def apply_hard_constraints(model, sessions, time_options, y, room_options,
                         for i, per_spec in order.items()}
             sections_in_cohort = sorted(
                 sec for sec, e in spec_section_union.items() if e == enr)
-            # Pre-index representative vars per (d, p)
             rep_at_dp = {}
             for _i, rep_idx in rep_by_i.items():
                 rep_len = sessions[rep_idx]["length"]

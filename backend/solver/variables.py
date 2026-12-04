@@ -152,8 +152,14 @@ def _expand_spec_sessions(spec_assignments, spec_info):
         if not section_ids or total <= 0:
             by_spec[sid] = []
             continue
-        assigns = sorted(per_spec[sid],
-                         key=lambda x: getattr(x, "id", 0) or 0)
+        assigns = sorted(
+            per_spec[sid],
+            key=lambda x: (
+                0 if getattr(x, "session_type", "theory") == "theory" else 1,
+                getattr(x, "block_length", 1) or 1,
+                getattr(x, "id", 0) or 0,
+            ),
+        )
         idx_list = []
         for a in assigns:
             remaining = getattr(a, "periods_per_week", 0) or 0

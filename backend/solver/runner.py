@@ -29,7 +29,93 @@ from backend.solver.variables import (
     valid_starts,
 )
 from backend.solver.hard_constraints import apply_hard_constraints
-from backend.solver.soft_objectives import build_objective
+from backend.solver.soft_objectives import (
+    build_objective,
+    normalize_preferred_rooms,
+    preferred_room_penalty,
+)
+
+
+def _assign_rooms_to_slots(sessions, chosen_times, rooms_ok_by_session,
+                           rooms, locked_room, preferred_theory_rooms):
+    """Stage 2: assign an exact compatible room to each scheduled (day, start).
+
+    Tries fast greedy matching first when no preferred_theory_rooms are active;
+    falls back to a tiny CP-SAT room-only solve (fixed time slots) if needed
+    or to optimize preferred_theory_rooms.
+    """
+    preferred_map = normalize_preferred_rooms(preferred_theory_rooms, rooms)
+
+    if not preferred_map:
+        busy = set(locked_room)
+        assigned = {}
+        order = sorted(
+            range(len(sessions)),
+            key=lambda idx: (-sessions[idx]["group_size"], -sessions[idx]["length"], idx),
+        )
+        ok = True
+        for s_idx in order:
+            d, start = chosen_times[s_idx]
+            ln = sessions[s_idx]["length"]
+            # Prefer smallest fitting room so larger rooms stay free for larger cohorts
+            candidates = sorted(
+                rooms_ok_by_session[s_idx],
+                key=lambda r: (r.capacity, r.id),
+            )
+            picked = None
+            for r in candidates:
+                if not any((r.id, d, p) in busy for p in range(start, start + ln)):
+                    picked = r.id
+                    for p in range(start, start + ln):
+                        busy.add((r.id, d, p))
+                    break
+            if picked is None:
+                ok = False
+                break
+            assigned[s_idx] = picked
+        if ok:
+            return assigned
+
+    # Tiny CP-SAT room-only subproblem with fixed time slots (~0.01s).
+    rm_model = cp_model.CpModel()
+    z = {}
+    room_dp = {}
+    for s_idx, sess in enumerate(sessions):
+        d, start = chosen_times[s_idx]
+        ln = sess["length"]
+        vars_s = []
+        for r in rooms_ok_by_session[s_idx]:
+            if any((r.id, d, p) in locked_room for p in range(start, start + ln)):
+                continue
+            v = rm_model.NewBoolVar("")
+            z[(s_idx, r.id)] = v
+            vars_s.append(v)
+            for p in range(start, start + ln):
+                room_dp.setdefault((r.id, d, p), []).append(v)
+        if not vars_s:
+            return None
+        rm_model.AddExactlyOne(vars_s)
+    for vlist in room_dp.values():
+        if len(vlist) > 1:
+            rm_model.AddAtMostOne(vlist)
+    if preferred_map:
+        obj = []
+        for (s_idx, rid), v in z.items():
+            pen = preferred_room_penalty(sessions[s_idx], rid, preferred_map)
+            if pen:
+                obj.append(pen * v)
+        if obj:
+            rm_model.Minimize(sum(obj))
+    rm_solver = cp_model.CpSolver()
+    rm_solver.parameters.num_search_workers = 1
+    rm_solver.parameters.max_time_in_seconds = 5.0
+    if rm_solver.Solve(rm_model) not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+        return None
+    assigned = {}
+    for (s_idx, rid), v in z.items():
+        if rm_solver.Value(v) == 1:
+            assigned[s_idx] = rid
+    return assigned
 
 
 def run_scheduler(assignments, rooms, faculty_unavailable, days, num_periods,
@@ -379,24 +465,9 @@ def run_scheduler(assignments, rooms, faculty_unavailable, days, num_periods,
         locked_fac_day.setdefault((fid, day), set()).add(p)
 
     model = cp_model.CpModel()
-    day_to_idx = {d: i for i, d in enumerate(days)}
-    max_slot = max(0, len(days) * num_periods - 1)
 
     y = {}
     time_options = [[] for _ in sessions]
-    room_options = [[] for _ in sessions]
-    is_in_room = {}
-    slot_vars = []
-    room_intervals = {r.id: [] for r in rooms}
-
-    for lb in locked_placements:
-        rid = lb.get("room_id")
-        d_idx = day_to_idx.get(lb.get("day"))
-        if rid is not None and rid in room_intervals and d_idx is not None:
-            lb_iv = model.NewFixedSizeIntervalVar(
-                d_idx * num_periods + lb["start_period"], lb["length"], ""
-            )
-            room_intervals[rid].append(lb_iv)
 
     def _conflicts_locked_time(sess, day, start):
         length = sess["length"]
@@ -442,7 +513,6 @@ def run_scheduler(assignments, rooms, faculty_unavailable, days, num_periods,
                 f"Session length {sess['length']} for '{sess['group_label']}' "
                 f"doesn't fit in any day (num_periods={num_periods})."
             )
-        room_options[s_idx] = [r.id for r in rooms_ok]
         unavail = faculty_unavailable.get(sess["faculty_id"], set())
         for day in days:
             for start in starts:
@@ -477,24 +547,8 @@ def run_scheduler(assignments, rooms, faculty_unavailable, days, num_periods,
                 y[(s_idx, day, start)] = model.NewBoolVar("")
                 time_options[s_idx].append((day, start))
 
-        sv = model.NewIntVar(0, max_slot, "")
-        if time_options[s_idx]:
-            model.Add(
-                sv == sum(
-                    (day_to_idx[d] * num_periods + st) * y[(s_idx, d, st)]
-                    for (d, st) in time_options[s_idx]
-                )
-            )
-        slot_vars.append(sv)
-        for rid in room_options[s_idx]:
-            rv = model.NewBoolVar("")
-            is_in_room[(s_idx, rid)] = rv
-            iv = model.NewOptionalFixedSizeIntervalVar(sv, sess["length"], rv, "")
-            room_intervals[rid].append(iv)
-
     err = apply_hard_constraints(
-        model, sessions, time_options, y, room_options,
-        is_in_room, room_intervals, is_spec_idx,
+        model, sessions, time_options, y, is_spec_idx,
         days, num_periods, break_after, max_consecutive,
         rooms, locked_placements, locked_room, locked_fac,
         locked_group, locked_theory, locked_ids,
@@ -502,13 +556,12 @@ def run_scheduler(assignments, rooms, faculty_unavailable, days, num_periods,
         _locked_infeasible,
     )
     if err is not None:
-        del model, y, is_in_room, slot_vars, room_intervals
+        del model, y
         gc.collect()
         return err
 
     build_objective(
-        model, sessions, time_options, y, room_options, is_in_room,
-        rooms, days, num_periods, preferred_theory_rooms, faculty_preferences,
+        model, sessions, time_options, y, days, num_periods, faculty_preferences,
     )
 
     solver = cp_model.CpSolver()
@@ -537,7 +590,7 @@ def run_scheduler(assignments, rooms, faculty_unavailable, days, num_periods,
     )
 
     if status == cp_model.INFEASIBLE:
-        del model, solver, y, is_in_room, slot_vars, room_intervals
+        del model, solver, y
         gc.collect()
         msg = ("No valid timetable could be found with the current data and "
                "constraints. Try adding more rooms, relaxing faculty availability, "
@@ -547,7 +600,7 @@ def run_scheduler(assignments, rooms, faculty_unavailable, days, num_periods,
                     f"conflict and were not moved.")
         return "INFEASIBLE", [], msg
     if status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
-        del model, solver, y, is_in_room, slot_vars, room_intervals
+        del model, solver, y
         gc.collect()
         if status == cp_model.MODEL_INVALID:
             return ("MODEL_INVALID", [],
@@ -561,28 +614,33 @@ def run_scheduler(assignments, rooms, faculty_unavailable, days, num_periods,
             msg += (f" Locked block(s) {sorted(locked_ids)} were not moved.")
         return "UNKNOWN", [], msg
 
-    placements = []
-    for s_idx, sess in enumerate(sessions):
-        chosen_day, chosen_start = None, None
+    chosen_times = {}
+    for s_idx in range(len(sessions)):
         for (d, start) in time_options[s_idx]:
             if solver.Value(y[(s_idx, d, start)]) == 1:
-                chosen_day, chosen_start = d, start
+                chosen_times[s_idx] = (d, start)
                 break
-        chosen_room = None
-        for r in room_options[s_idx]:
-            if solver.Value(is_in_room[(s_idx, r)]) == 1:
-                chosen_room = r
-                break
-        if chosen_day is not None and chosen_room is not None:
-            placements.append({
-                "assignment_id": sess["assignment_id"],
-                "day": chosen_day,
-                "start_period": chosen_start,
-                "length": sess["length"],
-                "room_id": chosen_room,
-            })
 
     status_str = "OPTIMAL" if status == cp_model.OPTIMAL else "FEASIBLE"
-    del model, solver, y, is_in_room, slot_vars, room_intervals
+    del model, solver, y
     gc.collect()
+
+    assigned_rooms = _assign_rooms_to_slots(
+        sessions, chosen_times, rooms_ok_by_session,
+        rooms, locked_room, preferred_theory_rooms,
+    )
+    if assigned_rooms is None:
+        return ("INFEASIBLE", [],
+                "No valid room assignment could be found for the scheduled time slots.")
+
+    placements = []
+    for s_idx, sess in enumerate(sessions):
+        d, start = chosen_times[s_idx]
+        placements.append({
+            "assignment_id": sess["assignment_id"],
+            "day": d,
+            "start_period": start,
+            "length": sess["length"],
+            "room_id": assigned_rooms[s_idx],
+        })
     return status_str, placements, None

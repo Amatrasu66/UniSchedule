@@ -122,10 +122,8 @@ def placement_objective_cost(session, day, start, room_id, time_scale,
 
 
 
-def build_objective(model, sessions, time_options, y, room_options, is_in_room,
-                    rooms, days, num_periods, preferred_theory_rooms,
+def build_objective(model, sessions, time_options, y, days, num_periods,
                     faculty_preferences):
-    preferred_map = normalize_preferred_rooms(preferred_theory_rooms, rooms)
     faculty_map = normalize_faculty_preferences(
         faculty_preferences, days, num_periods)
     time_scale = objective_time_scale(len(sessions), faculty_map)
@@ -138,10 +136,5 @@ def build_objective(model, sessions, time_options, y, room_options, is_in_room,
                 fid, d, start, ln, faculty_map)
             if cost:
                 objective_terms.append(cost * y[(s_idx, d, start)])
-        if preferred_map:
-            for r in room_options[s_idx]:
-                rpen = preferred_room_penalty(sess, r, preferred_map)
-                if rpen:
-                    objective_terms.append(rpen * is_in_room[(s_idx, r)])
     if objective_terms:
         model.Minimize(sum(objective_terms))

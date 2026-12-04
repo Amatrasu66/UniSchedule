@@ -271,13 +271,21 @@ def import_workload_csv(file_storage, cfg, replace=False):
         enrollments[(enr.program_id, enr.year_label)] = enr
         counts["enrollments"] += 1
 
-    # Tier 3a: Deduplicated new non-elective Sections -> 1 batch INSERT
+    # Tier 3a: Deduplicated new Sections -> 1 batch INSERT
+    # Non-elective rows always create a core Section; elective practical rows
+    # with total_students > max_lab_group_size also get a Section + LabGroups
+    # so large elective labs split into <=40-student lab groups.
     new_sec_rows = []
     seen_new_secs = set()
     referenced_section_keys = []
     seen_ref_secs = set()
     for item in parsed_rows:
-        if item["is_elective"]:
+        needs_lab_split = (
+            item["is_elective"]
+            and item["session_type"] == "practical"
+            and item["lab_group_mode"] == "fanout"
+        )
+        if item["is_elective"] and not needs_lab_split:
             continue
         prog = programs[item["program_name"]]
         enr = enrollments[(prog.id, item["year_label"])]
@@ -292,7 +300,8 @@ def import_workload_csv(file_storage, cfg, replace=False):
                 "name": item["section_name"],
                 "student_count": item["total_students"],
             })
-            enr.total_students = (enr.total_students or 0) + item["total_students"]
+            if not item["is_elective"]:
+                enr.total_students = (enr.total_students or 0) + item["total_students"]
     for sec in _bulk_insert_returning(Section, new_sec_rows):
         sections[(sec.enrollment_id, sec.name)] = sec
         counts["sections"] += 1
@@ -415,22 +424,27 @@ def import_workload_csv(file_storage, cfg, replace=False):
         fac = faculty[item["faculty_name"]]
 
         if item["is_elective"]:
-            sp = specializations[(enr.id, item["section_name"])]
-            skey = (fac.id, subj.id, item["session_type"], sp.id)
-            if skey not in existing_spec_keys:
-                existing_spec_keys.add(skey)
-                new_assignment_rows.append({
-                    "faculty_id": fac.id,
-                    "subject_id": subj.id,
-                    "session_type": item["session_type"],
-                    "section_id": None,
-                    "lab_group_id": None,
-                    "specialization_id": sp.id,
-                    "periods_per_week": item["periods_per_week"],
-                    "block_length": item["block_length"],
-                })
-                counts["assignments"] += 1
-            continue
+            needs_lab_split = (
+                item["session_type"] == "practical"
+                and item["lab_group_mode"] == "fanout"
+            )
+            if not needs_lab_split:
+                sp = specializations[(enr.id, item["section_name"])]
+                skey = (fac.id, subj.id, item["session_type"], sp.id)
+                if skey not in existing_spec_keys:
+                    existing_spec_keys.add(skey)
+                    new_assignment_rows.append({
+                        "faculty_id": fac.id,
+                        "subject_id": subj.id,
+                        "session_type": item["session_type"],
+                        "section_id": None,
+                        "lab_group_id": None,
+                        "specialization_id": sp.id,
+                        "periods_per_week": item["periods_per_week"],
+                        "block_length": item["block_length"],
+                    })
+                    counts["assignments"] += 1
+                continue
 
         sec = sections[(enr.id, item["section_name"])]
         if item["session_type"] == "theory":
