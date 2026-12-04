@@ -140,6 +140,24 @@ def create_app(testing=None, database_url=None):
     flask_app.config["SECRET_KEY"] = os.environ.get("SECRET_KEY") or secrets.token_hex(32)
     init_db(flask_app)
 
+    if not is_testing:
+        with flask_app.app_context():
+            from datetime import datetime, timezone
+            from backend.models import SolverRun
+            orphans = SolverRun.query.filter(
+                SolverRun.status.in_(["queued", "running"])
+            ).all()
+            if orphans:
+                now = datetime.now(timezone.utc)
+                for run in orphans:
+                    run.status = "failed"
+                    run.finished_at = now
+                    run.error_message = (
+                        "Server restarted during schedule generation "
+                        "(exceeded host memory or timeout limit)."
+                    )
+                db.session.commit()
+
     lm = LoginManager()
     lm.init_app(flask_app)
 

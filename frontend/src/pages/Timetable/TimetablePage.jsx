@@ -72,12 +72,17 @@ function GeneratePanel({ onGenerated }) {
   const [result, setResult] = useState(null);
   const [isPolling, setIsPolling] = useState(false);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const [pollWarning, setPollWarning] = useState("");
   const pollTimerRef = useRef(null);
   const elapsedTimerRef = useRef(null);
+  const pollingActiveRef = useRef(false);
+  const consecutiveErrorsRef = useRef(0);
 
   const stopPolling = useCallback(() => {
+    pollingActiveRef.current = false;
+    consecutiveErrorsRef.current = 0;
     if (pollTimerRef.current) {
-      clearInterval(pollTimerRef.current);
+      clearTimeout(pollTimerRef.current);
       pollTimerRef.current = null;
     }
     if (elapsedTimerRef.current) {
@@ -85,49 +90,78 @@ function GeneratePanel({ onGenerated }) {
       elapsedTimerRef.current = null;
     }
     setIsPolling(false);
+    setPollWarning("");
   }, []);
 
   const startPolling = useCallback(() => {
     stopPolling();
+    pollingActiveRef.current = true;
+    consecutiveErrorsRef.current = 0;
     setIsPolling(true);
     setElapsedSeconds(0);
+    setPollWarning("");
 
     elapsedTimerRef.current = setInterval(() => {
       setElapsedSeconds((s) => s + 1);
     }, 1000);
 
-    pollTimerRef.current = setInterval(async () => {
-      try {
-        const statusData = await getScheduleStatus();
-        if (statusData.active) return;
-        stopPolling();
-        const run = statusData.run;
-        if (run?.status === "completed") {
-          const placementsCount = statusData.placements_count ?? 0;
-          const summary = {
-            ok: true,
-            status: "COMPLETED",
-            placements: placementsCount,
-            message: `Timetable generated. ${placementsCount} class blocks placed.`,
-          };
-          setResult({ ok: true, data: summary });
-          toast.success(summary.message, { title: "Schedule generated" });
-          onGenerated();
-          emitOnSuccess({ ok: true, data: summary }, GENERATION_DOMAINS);
-        } else if (run?.status === "failed") {
-          const errObj = {
-            message: run.error_message || "The scheduler could not produce a timetable.",
-          };
-          setResult({ ok: false, error: errObj });
-          toast.error(safeMessage(errObj.message, "Scheduling failed."), {
-            title: "Scheduling failed",
-          });
+    const scheduleNext = () => {
+      if (!pollingActiveRef.current) return;
+      pollTimerRef.current = setTimeout(async () => {
+        if (!pollingActiveRef.current) return;
+        try {
+          const statusData = await getScheduleStatus();
+          if (!pollingActiveRef.current) return;
+          consecutiveErrorsRef.current = 0;
+          setPollWarning("");
+          if (statusData.active) {
+            scheduleNext();
+            return;
+          }
+          stopPolling();
+          const run = statusData.run;
+          if (run?.status === "completed") {
+            const placementsCount = statusData.placements_count ?? 0;
+            const summary = {
+              ok: true,
+              status: "COMPLETED",
+              placements: placementsCount,
+              message: `Timetable generated. ${placementsCount} class blocks placed.`,
+            };
+            setResult({ ok: true, data: summary });
+            toast.success(summary.message, { title: "Schedule generated" });
+            onGenerated();
+            emitOnSuccess({ ok: true, data: summary }, GENERATION_DOMAINS);
+          } else if (run?.status === "failed") {
+            const errObj = {
+              message: run.error_message || "The scheduler could not produce a timetable.",
+            };
+            setResult({ ok: false, error: errObj });
+            toast.error(safeMessage(errObj.message, "Scheduling failed."), {
+              title: "Scheduling failed",
+            });
+          }
+        } catch {
+          if (!pollingActiveRef.current) return;
+          consecutiveErrorsRef.current += 1;
+          if (consecutiveErrorsRef.current >= 5) {
+            stopPolling();
+            const errObj = {
+              message: "Lost connection to the scheduling server while checking progress. Please try again.",
+            };
+            setResult({ ok: false, error: errObj });
+            toast.error(errObj.message, { title: "Scheduling status unavailable" });
+            return;
+          }
+          if (consecutiveErrorsRef.current >= 2) {
+            setPollWarning("Server is restarting or busy — retrying…");
+          }
+          scheduleNext();
         }
-      } catch {
-        // Keep polling on transient network blips; stale-run timeout on backend
-        // guarantees eventual termination.
-      }
-    }, 2500);
+      }, 2500);
+    };
+
+    scheduleNext();
   }, [onGenerated, stopPolling, toast]);
 
   useEffect(() => {
@@ -199,8 +233,9 @@ function GeneratePanel({ onGenerated }) {
       {busy ? (
         <p className="flex items-center gap-2 text-sm text-muted-foreground" role="status">
           <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
-          Schedule generation is in progress{isPolling ? ` (${elapsedSeconds}s)` : ""}. This usually takes a few seconds to under a minute —
-          please wait.
+          {pollWarning
+            ? pollWarning
+            : `Schedule generation is in progress${isPolling ? ` (${elapsedSeconds}s)` : ""}. This usually takes a few seconds to under a minute — please wait.`}
         </p>
       ) : null}
       {result?.ok ? (

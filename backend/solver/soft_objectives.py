@@ -122,17 +122,26 @@ def placement_objective_cost(session, day, start, room_id, time_scale,
 
 
 
-def build_objective(model, sessions, session_options, x, rooms, days,
-                    num_periods, preferred_theory_rooms, faculty_preferences):
+def build_objective(model, sessions, time_options, y, room_options, is_in_room,
+                    rooms, days, num_periods, preferred_theory_rooms,
+                    faculty_preferences):
     preferred_map = normalize_preferred_rooms(preferred_theory_rooms, rooms)
     faculty_map = normalize_faculty_preferences(
         faculty_preferences, days, num_periods)
     time_scale = objective_time_scale(len(sessions), faculty_map)
     objective_terms = []
     for s_idx, sess in enumerate(sessions):
-        for (d, start, r) in session_options[s_idx]:
-            objective_terms.append(
-                placement_objective_cost(sess, d, start, r, time_scale,
-                                         preferred_map, faculty_map)
-                * x[(s_idx, d, start, r)])
-    model.Minimize(sum(objective_terms))
+        fid = sess.get("faculty_id")
+        ln = sess["length"]
+        for (d, start) in time_options[s_idx]:
+            cost = start * time_scale + faculty_time_penalty(
+                fid, d, start, ln, faculty_map)
+            if cost:
+                objective_terms.append(cost * y[(s_idx, d, start)])
+        if preferred_map:
+            for r in room_options[s_idx]:
+                rpen = preferred_room_penalty(sess, r, preferred_map)
+                if rpen:
+                    objective_terms.append(rpen * is_in_room[(s_idx, r)])
+    if objective_terms:
+        model.Minimize(sum(objective_terms))

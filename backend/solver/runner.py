@@ -1,4 +1,5 @@
 """CP-SAT solver orchestration and status mapping."""
+import gc
 import itertools
 import os
 import sys
@@ -267,19 +268,29 @@ def run_scheduler(assignments, rooms, faculty_unavailable, days, num_periods,
         locked_fac_day.setdefault((fid, day), set()).add(p)
 
     model = cp_model.CpModel()
+    day_to_idx = {d: i for i, d in enumerate(days)}
+    max_slot = max(0, len(days) * num_periods - 1)
 
-    # x[(s_idx, day, start, room_id)] = BoolVar
-    x = {}
-    session_options = [[] for _ in sessions]  # list of (day,start,room_id) per session
+    y = {}
+    time_options = [[] for _ in sessions]
+    room_options = [[] for _ in sessions]
+    is_in_room = {}
+    slot_vars = []
+    room_intervals = {r.id: [] for r in rooms}
 
-    def _conflicts_locked(sess, day, start, room_id):
+    for lb in locked_placements:
+        rid = lb.get("room_id")
+        d_idx = day_to_idx.get(lb.get("day"))
+        if rid is not None and rid in room_intervals and d_idx is not None:
+            lb_iv = model.NewFixedSizeIntervalVar(
+                d_idx * num_periods + lb["start_period"], lb["length"], ""
+            )
+            room_intervals[rid].append(lb_iv)
+
+    def _conflicts_locked_time(sess, day, start):
         length = sess["length"]
-        # Phase 6F: specialization sessions occupy every participating
-        # section (conservative section-level model).
         spec_sections = sess.get("section_ids") or []
         for p in range(start, start + length):
-            if (room_id, day, p) in locked_room:
-                return True
             if (sess["faculty_id"], day, p) in locked_fac:
                 return True
             if spec_sections:
@@ -288,26 +299,18 @@ def run_scheduler(assignments, rooms, faculty_unavailable, days, num_periods,
                         return True
                     if (f"__parent__:section:{sec_id}", day, p) in locked_parent_fp:
                         return True
-                # Spec group keys never collide with locked normal groups;
-                # room/faculty/section checks above are the footprint.
                 continue
             if (sess["group_key"], day, p) in locked_group:
                 return True
             parent = sess.get("parent_section_key")
-            if parent and (parent, day, p) in _locked_sec_theory_cells():
+            if parent and (parent, day, p) in _locked_sec_theory:
                 return True
             if sess["session_type"] == "theory" and sess["group_key"].startswith("section:"):
                 if (f"__parent__:{sess['group_key']}", day, p) in locked_parent_fp:
                     return True
         return False
 
-    def _locked_sec_theory_cells():
-        return _locked_sec_theory
-
     def _spec_hn1_prune(sess, day, start):
-        """Phase 6F: prune a spec theory candidate when candidate + locked
-        theory alone already covers a 3-window for ANY participating
-        section (unavoidable in any solution containing it)."""
         if sess.get("session_type") != "theory":
             return False
         for sec_id in sess.get("section_ids", []) or []:
@@ -319,6 +322,8 @@ def run_scheduler(assignments, rooms, faculty_unavailable, days, num_periods,
         return False
 
     for s_idx, sess in enumerate(sessions):
+        if s_idx % 25 == 0:
+            time.sleep(0)
         rooms_ok = compatible_rooms(sess, rooms)
         if not rooms_ok:
             if is_spec_idx[s_idx]:
@@ -340,17 +345,12 @@ def run_scheduler(assignments, rooms, faculty_unavailable, days, num_periods,
                 f"Session length {sess['length']} for '{sess['group_label']}' "
                 f"doesn't fit in any day (num_periods={num_periods})."
             )
+        room_options[s_idx] = [r.id for r in rooms_ok]
         unavail = faculty_unavailable.get(sess["faculty_id"], set())
         for day in days:
             for start in starts:
-                # Phase 6C: H9 faculty-availability pruning via shared rule.
                 if not is_faculty_available(unavail, day, start, sess["length"]):
                     continue
-                # Phase 6E: HN1 pruning — candidate + locked theory alone
-                # covering a full 3-window is unavoidable in any solution
-                # containing this candidate (more sessions only extend the
-                # streak), so drop it. Wider violations stay as CP-SAT
-                # constraints below.
                 if (locked_placements and sess["session_type"] == "theory"
                         and sess["group_key"].startswith("section:")):
                     combo = (set(locked_theory_day.get((sess["group_key"], day), set()))
@@ -358,36 +358,46 @@ def run_scheduler(assignments, rooms, faculty_unavailable, days, num_periods,
                     if check_max_two_theory(combo, num_periods, break_after,
                                             sess["group_label"], day):
                         continue
-                # Phase 6F: same pruning for specialization theory, once
-                # per participating section (never multiply-counted).
                 if (locked_placements and is_spec_idx[s_idx]
                         and sess["session_type"] == "theory"):
                     if _spec_hn1_prune(sess, day, start):
                         continue
-                # Phase 6E: H12 pruning — candidate + locked faculty run
-                # already exceeding the limit can never be repaired.
                 if max_consecutive and max_consecutive > 0 and locked_placements:
                     fbase = set(locked_fac_day.get((sess["faculty_id"], day), set()))
                     fbase.update(range(start, start + sess["length"]))
                     if max_run_length(fbase) > max_consecutive:
                         continue
-                for room in rooms_ok:
-                    if locked_placements:
-                        clash = False
-                        for p in range(start, start + sess["length"]):
-                            if (room.id, day, p) in locked_room:
-                                clash = True
-                                break
-                        if clash:
-                            continue
-                        if _conflicts_locked(sess, day, start, room.id):
-                            continue
-                    var = model.NewBoolVar(f"x_{s_idx}_{day}_{start}_{room.id}")
-                    x[(s_idx, day, start, room.id)] = var
-                    session_options[s_idx].append((day, start, room.id))
+                if locked_placements:
+                    if _conflicts_locked_time(sess, day, start):
+                        continue
+                    has_free_room = False
+                    for r in rooms_ok:
+                        if not any((r.id, day, p) in locked_room for p in range(start, start + sess["length"])):
+                            has_free_room = True
+                            break
+                    if not has_free_room:
+                        continue
+                y[(s_idx, day, start)] = model.NewBoolVar("")
+                time_options[s_idx].append((day, start))
+
+        sv = model.NewIntVar(0, max_slot, "")
+        if time_options[s_idx]:
+            model.Add(
+                sv == sum(
+                    (day_to_idx[d] * num_periods + st) * y[(s_idx, d, st)]
+                    for (d, st) in time_options[s_idx]
+                )
+            )
+        slot_vars.append(sv)
+        for rid in room_options[s_idx]:
+            rv = model.NewBoolVar("")
+            is_in_room[(s_idx, rid)] = rv
+            iv = model.NewOptionalFixedSizeIntervalVar(sv, sess["length"], rv, "")
+            room_intervals[rid].append(iv)
 
     err = apply_hard_constraints(
-        model, sessions, session_options, x, is_spec_idx,
+        model, sessions, time_options, y, room_options,
+        is_in_room, room_intervals, is_spec_idx,
         days, num_periods, break_after, max_consecutive,
         rooms, locked_placements, locked_room, locked_fac,
         locked_group, locked_theory, locked_ids,
@@ -395,11 +405,13 @@ def run_scheduler(assignments, rooms, faculty_unavailable, days, num_periods,
         _locked_infeasible,
     )
     if err is not None:
+        del model, y, is_in_room, slot_vars, room_intervals
+        gc.collect()
         return err
 
     build_objective(
-        model, sessions, session_options, x, rooms, days,
-        num_periods, preferred_theory_rooms, faculty_preferences,
+        model, sessions, time_options, y, room_options, is_in_room,
+        rooms, days, num_periods, preferred_theory_rooms, faculty_preferences,
     )
 
     solver = cp_model.CpSolver()
@@ -412,6 +424,9 @@ def run_scheduler(assignments, rooms, faculty_unavailable, days, num_periods,
     solver.parameters.max_time_in_seconds = effective_limit
     num_workers = int(os.getenv("SOLVER_NUM_WORKERS", "1") or 1)
     solver.parameters.num_search_workers = max(1, num_workers)
+    low_mem = os.getenv("SOLVER_LOW_MEMORY", "1").strip().lower() not in ("0", "false", "no")
+    if solver.parameters.num_search_workers == 1 or low_mem:
+        solver.parameters.linearization_level = 0
 
     t0 = time.monotonic()
     status = solver.Solve(model)
@@ -425,6 +440,8 @@ def run_scheduler(assignments, rooms, faculty_unavailable, days, num_periods,
     )
 
     if status == cp_model.INFEASIBLE:
+        del model, solver, y, is_in_room, slot_vars, room_intervals
+        gc.collect()
         msg = ("No valid timetable could be found with the current data and "
                "constraints. Try adding more rooms, relaxing faculty availability, "
                "or checking for faculty overloaded across too many sections.")
@@ -433,9 +450,8 @@ def run_scheduler(assignments, rooms, faculty_unavailable, days, num_periods,
                     f"conflict and were not moved.")
         return "INFEASIBLE", [], msg
     if status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
-        # Phase 6T: the solver did NOT prove infeasibility — it stopped
-        # without a solution (timeout/UNKNOWN) or rejected the model
-        # (MODEL_INVALID). These must never be reported as INFEASIBLE.
+        del model, solver, y, is_in_room, slot_vars, room_intervals
+        gc.collect()
         if status == cp_model.MODEL_INVALID:
             return ("MODEL_INVALID", [],
                     "The scheduling model was rejected by the solver. "
@@ -450,16 +466,26 @@ def run_scheduler(assignments, rooms, faculty_unavailable, days, num_periods,
 
     placements = []
     for s_idx, sess in enumerate(sessions):
-        for (d, start, r) in session_options[s_idx]:
-            if solver.Value(x[(s_idx, d, start, r)]) == 1:
-                placements.append({
-                    "assignment_id": sess["assignment_id"],
-                    "day": d,
-                    "start_period": start,
-                    "length": sess["length"],
-                    "room_id": r,
-                })
+        chosen_day, chosen_start = None, None
+        for (d, start) in time_options[s_idx]:
+            if solver.Value(y[(s_idx, d, start)]) == 1:
+                chosen_day, chosen_start = d, start
                 break
+        chosen_room = None
+        for r in room_options[s_idx]:
+            if solver.Value(is_in_room[(s_idx, r)]) == 1:
+                chosen_room = r
+                break
+        if chosen_day is not None and chosen_room is not None:
+            placements.append({
+                "assignment_id": sess["assignment_id"],
+                "day": chosen_day,
+                "start_period": chosen_start,
+                "length": sess["length"],
+                "room_id": chosen_room,
+            })
 
     status_str = "OPTIMAL" if status == cp_model.OPTIMAL else "FEASIBLE"
+    del model, solver, y, is_in_room, slot_vars, room_intervals
+    gc.collect()
     return status_str, placements, None

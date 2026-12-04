@@ -1,8 +1,6 @@
 """Build a day x period grid for a given view and export it as XLSX/CSV/HTML."""
 import csv
 import io
-from openpyxl import Workbook
-from openpyxl.styles import Font, Alignment, PatternFill, Border, Side
 
 
 def build_lane_rows(scheduled_classes, days, period_labels, cell_html_func):
@@ -127,6 +125,7 @@ def export_html(grid, days, period_labels, title="Timetable"):
 
 
 def _draw_grid_on_sheet(ws, grid, days, period_labels, title):
+    from openpyxl.styles import Font, Alignment, PatternFill, Border, Side
     header_fill = PatternFill(start_color="2C3E50", end_color="2C3E50", fill_type="solid")
     day_fill = PatternFill(start_color="ECF0F1", end_color="ECF0F1", fill_type="solid")
     header_font = Font(bold=True, color="FFFFFF")
@@ -172,6 +171,7 @@ def _draw_grid_on_sheet(ws, grid, days, period_labels, title):
 
 
 def export_xlsx(grid, days, period_labels, title="Timetable"):
+    from openpyxl import Workbook
     wb = Workbook()
     ws = wb.active
     ws.title = "Timetable"
